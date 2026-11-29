@@ -209,6 +209,9 @@ model Payment {
   amount    Float
   date      DateTime
   notes     String?
+  // A pessoa paga menos na fatura e VOCÊ cobre a diferença (padrão). Falso
+  // quando o abatimento foi repassado pra outra pessoa (não sai do seu bolso).
+  selfCovers Boolean @default(true)
   createdAt DateTime @default(now())
 
   @@index([personId])

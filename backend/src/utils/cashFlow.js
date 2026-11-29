@@ -116,7 +116,7 @@ async function getCashOverview() {
     .map(toItem);
   // Abatimentos do período: a pessoa paga menos na fatura, você cobre.
   const abatementItems = data.payments
-    .slice()
+    .filter((pay) => pay.selfCovers)
     .sort((a, b) => new Date(a.date) - new Date(b.date))
     .map((pay) => ({
       id: pay.id,

@@ -125,7 +125,7 @@ async function getPeriodData(monthParam) {
   // Abatimento é a outra pessoa te pagando MENOS na fatura (ex: parcela de
   // um empréstimo que você pegou com ela) — a fatura do dia 10 continua
   // cheia, então quem cobre essa diferença é você: entra como dívida sua.
-  const abatements = round2(sum(payments, 'amount'));
+  const abatements = round2(sum(payments.filter((p) => p.selfCovers), 'amount'));
 
   return {
     start,

@@ -105,7 +105,7 @@ export default function BalanceDetailModal({ onClose, incomes, expenses, owedByP
         />
         <SubList
           label={`Abatimentos dos outros (você cobre na fatura) — ${formatCurrency(totals.abatements || 0)}`}
-          items={payments}
+          items={payments.filter((p) => p.selfCovers !== false)}
           renderExtra={(p) => p.person?.name}
         />
       </Section>

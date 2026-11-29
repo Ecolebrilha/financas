@@ -77,11 +77,12 @@ function PaymentForm({ initial, period, onSubmit, onCancel, saving }) {
   const [amount, setAmount] = useState(initial ? String(initial.amount) : '');
   const [date, setDate] = useState(() => (initial ? toInputDate(initial.date) : defaultPaymentDate(period)));
   const [notes, setNotes] = useState(initial?.notes || '');
+  const [selfCovers, setSelfCovers] = useState(initial ? initial.selfCovers !== false : true);
 
   function handleSubmit(e) {
     e.preventDefault();
     if (!amount) return;
-    onSubmit({ amount: Number(amount), date, notes: notes || undefined });
+    onSubmit({ amount: Number(amount), date, notes: notes || undefined, selfCovers });
   }
 
   return (
@@ -92,6 +93,13 @@ function PaymentForm({ initial, period, onSubmit, onCancel, saving }) {
       </div>
       <p className="text-xs text-muted -mt-1">A data decide em qual período o abatimento entra.</p>
       <TextField label="Observação (opcional)" placeholder="Ex: Pix adiantado" value={notes} onChange={(e) => setNotes(e.target.value)} />
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1" checked={selfCovers} onChange={(e) => setSelfCovers(e.target.checked)} />
+        <span>
+          Eu cubro essa diferença na fatura
+          <span className="block text-xs text-muted">Desmarque se o valor foi repassado pra outra pessoa e não sai do seu bolso.</span>
+        </span>
+      </label>
       <div className="flex gap-2 pt-1">
         <button
           type="button"
@@ -292,7 +300,10 @@ export default function PersonBreakdown({ data, expenses, payments, period, onCh
                     <p className="text-sm font-medium truncate" style={{ color: STATUS.good }}>
                       Abatimento{p.notes ? ` — ${p.notes}` : ''}
                     </p>
-                    <p className="text-xs text-muted">{formatDate(p.date)}</p>
+                    <p className="text-xs text-muted">
+                      {formatDate(p.date)}
+                      {p.selfCovers === false ? ' · não entra nas suas dívidas' : ''}
+                    </p>
                   </div>
                   <span className="text-sm font-semibold tabular-nums shrink-0" style={{ color: STATUS.good }}>
                     -{formatCurrency(p.amount)}
