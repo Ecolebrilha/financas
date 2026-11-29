@@ -11,11 +11,14 @@ import { formatCurrency, formatMonthLabel, formatMonthShort } from '../lib/forma
 // com cada opção, sem lançar nada de verdade. Os valores do cenário ficam
 // salvos só neste aparelho (é rascunho de decisão, não dado do app).
 
-const STORAGE_KEY = 'financas_projection_v1';
+// v2: Sogra com 600 na 1ª parcela e salário de aniversário/férias pelo
+// salário base do contracheque (2.092) — troca a chave pra não ficar preso
+// nos valores antigos salvos no aparelho.
+const STORAGE_KEY = 'financas_projection_v2';
 
 const CAR_BASE = {
   signDate: '2026-11-30',
-  sograNow: 500,
+  sograNow: 600,
   esposaLater: 400,
   sograShare: 600,
   esposaShare: 400,
@@ -30,7 +33,7 @@ const CAR_BASE = {
 
 const DEFAULT_CONFIG = {
   months: 8,
-  extras: { birthdayDate: '2027-01-08', birthdayAmount: 1355.11, vacationMonth: '2027-02', vacationAmount: 451.7 },
+  extras: { birthdayDate: '2027-01-08', birthdayAmount: 2092, vacationMonth: '2027-02', vacationAmount: 697.33 },
   scenarios: [
     { ...CAR_BASE, name: 'Kwid Techno', monthly: 1599, firstPayment: 1599 },
     { ...CAR_BASE, name: 'Kardian Evolution', monthly: 2299, firstPayment: 2299 },

@@ -3,12 +3,12 @@ const { shiftMonthKey, invoicePeriodForMonthParam } = require('./dates');
 const { round2, sum } = require('./aggregate');
 const { matchesInvoicePeriod } = require('./billing');
 
-// Teto de gastos: compara os SEUS gastos do dia a dia (avulsos) de cada
-// categoria com o limite definido. Gasto fixo recorrente e parcela ficam
-// de fora do teto — já são compromisso firmado — e aparecem como
-// "compromissos" do período. Descontado em folha não entra em nada.
+// Teto de gastos: compara os SEUS gastos de cada categoria (fixos
+// recorrentes + dia a dia) com o limite definido. Parcela fica de fora do
+// teto — é compromisso já firmado — e aparece à parte no plano do
+// período. Descontado em folha não entra em nada.
 
-const isDaily = (e) => !e.recurringTemplateId && !(e.installmentTotal > 1);
+const inBudget = (e) => !(e.installmentTotal > 1);
 
 function toItem(e) {
   return {
@@ -19,6 +19,7 @@ function toItem(e) {
     paymentMethod: e.paymentMethod?.name ?? null,
     installmentNumber: e.installmentNumber,
     installmentTotal: e.installmentTotal,
+    fixed: !!e.recurringTemplateId,
   };
 }
 
@@ -40,17 +41,16 @@ async function getBudgetOverview(monthParam) {
   const { start, end } = invoicePeriodForMonthParam(monthParam);
 
   const inPeriod = expenses.filter((e) => matchesInvoicePeriod(e, monthParam));
-  const daily = inPeriod.filter(isDaily);
-  const fixed = inPeriod.filter((e) => e.recurringTemplateId);
-  const installments = inPeriod.filter((e) => !e.recurringTemplateId && e.installmentTotal > 1);
+  const budgetItems = inPeriod.filter(inBudget);
+  const installments = inPeriod.filter((e) => !inBudget(e));
 
   // Média dos 3 períodos anteriores — referência de quanto você costuma
-  // gastar em cada categoria (só gastos do dia a dia).
+  // gastar em cada categoria (fixos + dia a dia, sem parcelas).
   const historyKeys = [1, 2, 3].map((n) => shiftMonthKey(monthParam, -n));
   const historyByCategory = new Map();
   for (const key of historyKeys) {
     for (const e of expenses) {
-      if (!isDaily(e) || !matchesInvoicePeriod(e, key)) continue;
+      if (!inBudget(e) || !matchesInvoicePeriod(e, key)) continue;
       historyByCategory.set(e.categoryId, (historyByCategory.get(e.categoryId) || 0) + e.amount);
     }
   }
@@ -58,7 +58,7 @@ async function getBudgetOverview(monthParam) {
   const budgetByCategory = new Map(budgets.map((b) => [b.categoryId, b]));
   const rows = categories
     .map((c) => {
-      const items = daily.filter((e) => e.categoryId === c.id);
+      const items = budgetItems.filter((e) => e.categoryId === c.id);
       const budget = budgetByCategory.get(c.id);
       return {
         categoryId: c.id,
@@ -68,6 +68,7 @@ async function getBudgetOverview(monthParam) {
         limit: budget ? budget.monthlyLimit : null,
         notes: budget?.notes ?? null,
         spent: round2(sum(items, 'amount')),
+        fixedSpent: round2(sum(items.filter((e) => e.recurringTemplateId), 'amount')),
         average: round2((historyByCategory.get(c.id) || 0) / historyKeys.length),
         items: items.map(toItem),
       };
@@ -76,7 +77,6 @@ async function getBudgetOverview(monthParam) {
 
   const budgeted = rows.filter((r) => r.limit !== null);
   const limitsTotal = round2(sum(budgeted, 'limit'));
-  const fixedTotal = round2(sum(fixed, 'amount'));
   const installmentsTotal = round2(sum(installments, 'amount'));
   const incomeTotal = round2(sum(recurringIncomes, 'amount'));
 
@@ -88,11 +88,9 @@ async function getBudgetOverview(monthParam) {
       total: incomeTotal,
     },
     commitments: {
-      fixed: fixed.map(toItem),
-      fixedTotal,
       installments: installments.map(toItem),
       installmentsTotal,
-      total: round2(fixedTotal + installmentsTotal),
+      total: installmentsTotal,
     },
     categories: rows,
     totals: {
@@ -101,22 +99,22 @@ async function getBudgetOverview(monthParam) {
       spentOutsideBudgets: round2(sum(rows.filter((r) => r.limit === null), 'spent')),
       spent: round2(sum(rows, 'spent')),
     },
-    // Quanto sobra da renda fixa depois dos compromissos e de TODOS os
-    // tetos cheios — se for negativo, os tetos não cabem nesse período.
-    slack: round2(incomeTotal - fixedTotal - installmentsTotal - limitsTotal),
+    // Quanto sobra da renda fixa depois das parcelas e de TODOS os tetos
+    // cheios — se for negativo, os tetos não cabem nesse período.
+    slack: round2(incomeTotal - installmentsTotal - limitsTotal),
   };
 }
 
-// Quanto já foi gasto (dia a dia) numa categoria no período — usado pelo
+// Quanto já foi gasto (fixos + dia a dia) numa categoria no período — usado pelo
 // bot do Telegram pra avisar como está o teto depois de lançar.
 async function getCategoryStatus(categoryId, monthParam) {
   const budget = await prisma.budget.findUnique({ where: { categoryId } });
   if (!budget) return null;
   const expenses = await prisma.expense.findMany({
-    where: { categoryId, person: { isSelf: true }, payrollDeducted: false, recurringTemplateId: null },
+    where: { categoryId, person: { isSelf: true }, payrollDeducted: false },
     include: { paymentMethod: true },
   });
-  const spent = round2(sum(expenses.filter((e) => isDaily(e) && matchesInvoicePeriod(e, monthParam)), 'amount'));
+  const spent = round2(sum(expenses.filter((e) => inBudget(e) && matchesInvoicePeriod(e, monthParam)), 'amount'));
   return { limit: budget.monthlyLimit, spent };
 }
 

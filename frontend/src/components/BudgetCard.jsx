@@ -7,9 +7,10 @@ import { NumberField, PrimaryButton, TextField } from './fields';
 import { STATUS } from '../lib/colors';
 import { formatCurrency, formatDate } from '../lib/format';
 
-// Teto de gastos do período: quanto você já gastou no dia a dia de cada
-// categoria contra o limite. Fixos e parcelas não entram no teto — são
-// compromisso — mas aparecem na conta de quanto sobra da renda.
+// Teto de gastos do período: quanto você já gastou em cada categoria
+// (fixos recorrentes + dia a dia) contra o limite. Parcelas não entram no
+// teto — são compromisso já firmado — mas aparecem na conta de quanto
+// sobra da renda.
 
 function statusColor(spent, limit) {
   if (limit === null) return undefined;
@@ -26,6 +27,9 @@ function ItemsList({ items }) {
         <li key={i.id} className="py-2 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-sm">
+              {i.fixed && (
+                <span className="text-[10px] font-semibold uppercase mr-1 px-1 rounded bg-black/10 dark:bg-white/10">fixo</span>
+              )}
               {i.description}
               {i.installmentTotal > 1 && <span className="text-xs text-muted"> ({i.installmentNumber}/{i.installmentTotal})</span>}
             </p>
@@ -69,7 +73,10 @@ function EditModal({ categories, onClose, onSaved }) {
   return (
     <Modal title="Tetos por categoria" onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
-        <p className="text-xs text-muted">Deixe em branco pra categoria ficar sem teto. A média é dos 3 períodos anteriores (só gastos do dia a dia).</p>
+        <p className="text-xs text-muted">
+          Deixe em branco pra categoria ficar sem teto. O teto cobre os gastos fixos da categoria + o dia a dia. A média é dos 3 períodos
+          anteriores (sem parcelas).
+        </p>
         {categories.map((c) => (
           <div key={c.categoryId} className="rounded-xl bg-black/5 dark:bg-white/5 p-2.5 space-y-2">
             <div className="flex items-baseline justify-between gap-2">
@@ -151,8 +158,8 @@ export default function BudgetCard({ month, refreshKey, categories: allCategorie
         className="w-full text-left rounded-xl bg-black/5 dark:bg-white/5 p-2.5 mb-3"
       >
         <p className="text-xs text-muted">
-          Renda fixa {formatCurrency(data.income.total)} − fixos {formatCurrency(data.commitments.fixedTotal)} − parcelas{' '}
-          {formatCurrency(data.commitments.installmentsTotal)} − tetos {formatCurrency(data.totals.limits)}
+          Renda fixa {formatCurrency(data.income.total)} − parcelas {formatCurrency(data.commitments.installmentsTotal)} − tetos{' '}
+          {formatCurrency(data.totals.limits)}
         </p>
         <p className="text-sm font-semibold" style={{ color: data.slack < 0 ? STATUS.critical : STATUS.good }}>
           {data.slack < 0 ? `Os tetos não cabem: faltam ${formatCurrency(-data.slack)}` : `Folga de ${formatCurrency(data.slack)} se usar todos os tetos`}
@@ -161,7 +168,7 @@ export default function BudgetCard({ month, refreshKey, categories: allCategorie
       </button>
 
       <div className="flex items-baseline justify-between text-sm mb-1">
-        <span>Dia a dia</span>
+        <span>Gastos nos tetos</span>
         <span className="tabular-nums">
           <b style={{ color: overallColor }}>{formatCurrency(data.totals.spentInBudgets)}</b> de {formatCurrency(data.totals.limits)}
         </span>
@@ -193,6 +200,7 @@ export default function BudgetCard({ month, refreshKey, categories: allCategorie
                   <span className={left < 0 ? '' : 'text-muted'}>
                     {left < 0 ? `passou ${formatCurrency(-left)}` : `restam ${formatCurrency(left)}`}
                   </span>
+                  {c.fixedSpent > 0 && <span className="text-muted"> · fixos {formatCurrency(c.fixedSpent)}</span>}
                 </p>
               </button>
             </li>
@@ -217,13 +225,11 @@ export default function BudgetCard({ month, refreshKey, categories: allCategorie
               </li>
             ))}
           </ul>
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted">Fixos — {formatCurrency(data.commitments.fixedTotal)}</p>
-          <ItemsList items={data.commitments.fixed} />
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted mt-3">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted">
             Parcelas — {formatCurrency(data.commitments.installmentsTotal)}
           </p>
           <ItemsList items={data.commitments.installments} />
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted mt-3">Tetos — {formatCurrency(data.totals.limits)}</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted mt-3">Tetos (fixos + dia a dia) — {formatCurrency(data.totals.limits)}</p>
           <ul>
             {budgeted.map((c) => (
               <li key={c.categoryId} className="py-1 flex justify-between gap-3 text-sm">

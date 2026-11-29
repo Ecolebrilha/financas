@@ -121,7 +121,8 @@ async function getBaseBalances(keys, todayKey) {
   for (const key of keys.slice(1)) {
     map.set(key, (await getPeriodData(key)).balance);
     const budget = await getBudgetOverview(key);
-    budgetGap.set(key, Math.max(round2(budget.totals.limits - budget.totals.spentInBudgets), 0));
+    const gap = budget.categories.filter((c) => c.limit !== null).reduce((s, c) => s + Math.max(c.limit - c.spent, 0), 0);
+    budgetGap.set(key, round2(gap));
   }
   baseCache = { key: cacheKey, at: Date.now(), map, budgetGap };
   return map;
