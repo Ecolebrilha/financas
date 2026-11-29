@@ -12,12 +12,17 @@ const paymentsRouter = require('./routes/payments');
 const summaryRouter = require('./routes/summary');
 const cashRouter = require('./routes/cash');
 const requireAuth = require('./middleware/auth');
+const telegram = require('./telegram/bot');
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
+
+// Webhook do Telegram fica fora da senha do app: quem autentica é o
+// segredo do webhook (ver telegram/bot.js).
+app.post('/api/telegram/webhook', telegram.webhook);
 
 app.use('/api', requireAuth);
 

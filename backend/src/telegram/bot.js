@@ -1,0 +1,232 @@
+const crypto = require('crypto');
+const prisma = require('../db');
+const { createExpenseWithInstallments } = require('../utils/installments');
+const { addMonths } = require('../utils/dates');
+const { getCashOverview } = require('../utils/cashFlow');
+const { parseMessage, norm } = require('./parse');
+
+// Bot do Telegram pra lançar gasto/abatimento mandando uma mensagem.
+// Só responde ao chat configurado em TELEGRAM_CHAT_ID; sem ele, só diz
+// qual é o seu chat id (pra você configurar) e não lança nada.
+
+const token = () => process.env.TELEGRAM_BOT_TOKEN;
+// Segredo do webhook derivado do próprio token — o Telegram manda ele no
+// header X-Telegram-Bot-Api-Secret-Token e qualquer outra origem é recusada.
+const webhookSecret = () => crypto.createHash('sha256').update(`webhook:${token()}`).digest('hex').slice(0, 48);
+
+async function tg(method, payload) {
+  const res = await fetch(`https://api.telegram.org/bot${token()}/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!body.ok) console.error(`Telegram ${method} falhou:`, body.description || res.status);
+  return body;
+}
+
+const brl = (n) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const ddmm = (d) => `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+
+const HELP = [
+  '<b>Como lançar</b> (qualquer ordem):',
+  '• <code>25,90 açaí ifood</code> → Pix, seu, hoje',
+  '• <code>40 tênis renner 3x sogra</code> → cartão Renner, 3 parcelas de R$ 40, da Sogra',
+  '• <code>45 farmácia bradesco ontem</code>',
+  '• <code>18 pudim flash esposa 27/11</code>',
+  '• <code>30 estorno camisa nubank</code> → estorno',
+  '• <code>15 lanche #pet</code> → força a categoria',
+  '',
+  '<b>Abatimento</b>: <code>abateu 50 sogra aluguel</code>',
+  '',
+  '<b>Comandos</b>:',
+  '/saldo — quanto falta/sobra até o dia 10 (Caixa)',
+  '/conta 762,06 — atualiza o saldo em conta',
+  '/formas — formas de pagamento e apelidos',
+].join('\n');
+
+async function loadLists() {
+  const [people, methods, categories] = await Promise.all([
+    prisma.person.findMany({ where: { active: true }, orderBy: { sortOrder: 'asc' } }),
+    prisma.paymentMethod.findMany({ where: { active: true }, orderBy: { sortOrder: 'asc' } }),
+    prisma.category.findMany({ where: { active: true }, orderBy: { sortOrder: 'asc' } }),
+  ]);
+  return { people, methods, categories };
+}
+
+const undoKeyboard = (data) => ({ inline_keyboard: [[{ text: '↩️ Desfazer', callback_data: data }]] });
+
+async function launchExpense(p) {
+  // Mesma regra do POST /expenses: cartão que vence 1 mês depois da compra
+  // (ex: Renner) já grava a fatura certa.
+  const billingDate = p.method.dueDateFollowsPurchase ? addMonths(p.date, 1) : null;
+  const result = await createExpenseWithInstallments({
+    description: p.description,
+    amount: p.isRefund ? -p.amount : p.amount,
+    date: p.date,
+    billingDate,
+    personId: p.person.id,
+    paymentMethodId: p.method.id,
+    categoryId: p.category.id,
+    notes: 'Lançado pelo Telegram',
+    installmentNumber: p.installments ? 1 : null,
+    installmentTotal: p.installments,
+    generateFuture: !!p.installments,
+  });
+  const undo = Array.isArray(result) ? `ug:${result[0].installmentGroupId}` : `ue:${result.id}`;
+  const lines = [
+    `✅ <b>${escapeHtml(p.description)}</b> — ${p.isRefund ? 'estorno ' : ''}${brl(p.amount)}${p.installments ? ` por parcela · ${p.installments}x (total ${brl(p.amount * p.installments)})` : ''}`,
+    `${escapeHtml(p.method.name)} · ${escapeHtml(p.person.name)} · ${escapeHtml(p.category.name)} · ${ddmm(p.date)}`,
+  ];
+  return { text: lines.join('\n'), undo };
+}
+
+async function launchPayment(p) {
+  const payment = await prisma.payment.create({
+    data: { personId: p.person.id, amount: p.amount, date: p.date, notes: p.notes, selfCovers: true },
+  });
+  return {
+    text: `✅ Abatimento de <b>${escapeHtml(p.person.name)}</b> — ${brl(p.amount)} · ${ddmm(p.date)}${p.notes ? `\n${escapeHtml(p.notes)}` : ''}`,
+    undo: `up:${payment.id}`,
+  };
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+async function handleCommand(chatId, text) {
+  const [cmd, ...args] = text.trim().split(/\s+/);
+  const name = norm(cmd.split('@')[0]);
+  if (name === '/start' || name === '/ajuda' || name === '/help') {
+    return tg('sendMessage', { chat_id: chatId, text: HELP, parse_mode: 'HTML' });
+  }
+  if (name === '/saldo') {
+    const cash = await getCashOverview();
+    const final = cash.result.finalWithOthers;
+    const lines = [
+      `${final < 0 ? '🔴 Vai faltar' : '🟢 Vai sobrar'} <b>${brl(Math.abs(final))}</b> até ${ddmm(new Date(cash.period.end))}`,
+      `Em conta ${brl(cash.account.balance)} · Flash sacável ${brl(cash.flash.netWithdrawable)}`,
+      `Entra ${brl(cash.incoming.incomesTotal + cash.incoming.others.pending)} · Sai ${brl(cash.outgoing.total)}`,
+    ];
+    if (cash.withdrawal) {
+      const opt = cash.withdrawal.options[cash.withdrawal.recommended];
+      lines.push(`Saque recomendado: ${opt.installments}x, total ${brl(opt.total)}`);
+    }
+    return tg('sendMessage', { chat_id: chatId, text: lines.join('\n'), parse_mode: 'HTML' });
+  }
+  if (name === '/conta') {
+    const value = args[0] ? Number(args[0].replace(/^r\$/i, '').replace(/\./g, '').replace(',', '.')) : NaN;
+    if (!Number.isFinite(value)) {
+      return tg('sendMessage', { chat_id: chatId, text: 'Use assim: /conta 762,06' });
+    }
+    await prisma.cashPosition.upsert({
+      where: { id: 'main' },
+      update: { accountBalance: Math.round(value * 100) / 100 },
+      create: { id: 'main', accountBalance: Math.round(value * 100) / 100 },
+    });
+    return tg('sendMessage', { chat_id: chatId, text: `✅ Saldo em conta: ${brl(value)}` });
+  }
+  if (name === '/formas') {
+    const { methods } = await loadLists();
+    return tg('sendMessage', {
+      chat_id: chatId,
+      text: `Formas de pagamento:\n${methods.map((m) => `• ${m.name}`).join('\n')}\n\nApelidos: pix, flash/va/vr, bradesco, nubank/nu, americanas, riachuelo, renner, c&a/cea, biscuit, atacarejo, studio, tio. Sem nenhum, vai como Pix.`,
+    });
+  }
+  return tg('sendMessage', { chat_id: chatId, text: 'Comando desconhecido. Mande /ajuda.' });
+}
+
+async function handleUndo(query) {
+  const [kind, id] = query.data.split(':');
+  let ok = false;
+  try {
+    if (kind === 'ue') ok = !!(await prisma.expense.delete({ where: { id } }));
+    if (kind === 'ug') ok = (await prisma.expense.deleteMany({ where: { installmentGroupId: id } })).count > 0;
+    if (kind === 'up') ok = !!(await prisma.payment.delete({ where: { id } }));
+  } catch {
+    ok = false;
+  }
+  await tg('answerCallbackQuery', { callback_query_id: query.id, text: ok ? 'Desfeito' : 'Já tinha sido apagado' });
+  if (query.message) {
+    await tg('editMessageText', {
+      chat_id: query.message.chat.id,
+      message_id: query.message.message_id,
+      text: `${ok ? '↩️ Desfeito' : '↩️ Já tinha sido apagado'}: ${query.message.text.replace(/^✅\s*/, '')}`,
+    });
+  }
+}
+
+async function handleUpdate(update) {
+  const allowed = process.env.TELEGRAM_CHAT_ID;
+
+  if (update.callback_query) {
+    const q = update.callback_query;
+    if (!allowed || String(q.message?.chat.id) !== String(allowed)) return;
+    return handleUndo(q);
+  }
+
+  const msg = update.message;
+  if (!msg || !msg.text) return;
+  const chatId = msg.chat.id;
+
+  if (!allowed) {
+    return tg('sendMessage', {
+      chat_id: chatId,
+      text: `Seu chat ID é ${chatId}. Coloque esse número na variável TELEGRAM_CHAT_ID no Render pra liberar os lançamentos.`,
+    });
+  }
+  if (String(chatId) !== String(allowed)) return;
+
+  if (msg.text.startsWith('/') && !/^\/abat/i.test(msg.text)) return handleCommand(chatId, msg.text);
+
+  const parsed = parseMessage(msg.text, await loadLists());
+  if (parsed.kind === 'error') {
+    return tg('sendMessage', { chat_id: chatId, text: `🤔 ${parsed.error}\nMande /ajuda pra ver exemplos.` });
+  }
+  const { text, undo } = parsed.kind === 'payment' ? await launchPayment(parsed) : await launchExpense(parsed);
+  return tg('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: undoKeyboard(undo) });
+}
+
+// Express handler do webhook. Responde 200 sempre (senão o Telegram fica
+// reenviando a mesma mensagem), mesmo se der erro ao processar.
+async function webhook(req, res) {
+  if (!token() || req.get('X-Telegram-Bot-Api-Secret-Token') !== webhookSecret()) {
+    return res.status(401).end();
+  }
+  try {
+    await handleUpdate(req.body || {});
+  } catch (e) {
+    console.error('Erro no bot do Telegram:', e);
+    const chatId = req.body?.message?.chat?.id;
+    if (chatId && String(chatId) === String(process.env.TELEGRAM_CHAT_ID)) {
+      await tg('sendMessage', { chat_id: chatId, text: '⚠️ Deu erro ao lançar. Tente de novo ou lance pelo app.' }).catch(() => {});
+    }
+  }
+  res.json({ ok: true });
+}
+
+// Registra o webhook no Telegram ao subir o servidor no Render (que já
+// fornece RENDER_EXTERNAL_URL). Local, sem essas variáveis, não faz nada.
+async function registerWebhook() {
+  const base = process.env.TELEGRAM_WEBHOOK_BASE_URL || process.env.RENDER_EXTERNAL_URL;
+  if (!token() || !base) return;
+  const url = `${base.replace(/\/$/, '')}/api/telegram/webhook`;
+  const r = await tg('setWebhook', {
+    url,
+    secret_token: webhookSecret(),
+    allowed_updates: ['message', 'callback_query'],
+    drop_pending_updates: false,
+  });
+  if (r.ok) console.log(`Webhook do Telegram registrado em ${url}`);
+  await tg('setMyCommands', {
+    commands: [
+      { command: 'saldo', description: 'Quanto falta/sobra até o dia 10' },
+      { command: 'conta', description: 'Atualiza o saldo em conta (ex: /conta 762,06)' },
+      { command: 'formas', description: 'Formas de pagamento e apelidos' },
+      { command: 'ajuda', description: 'Exemplos de como lançar' },
+    ],
+  });
+}
+
+module.exports = { webhook, registerWebhook };
