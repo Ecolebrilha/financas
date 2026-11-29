@@ -2,6 +2,7 @@ const { periodLabelForDate, shiftMonthKey, addMonths } = require('./dates');
 const { round2 } = require('./aggregate');
 const { getPeriodData, WITHDRAWAL_FEE_RATES } = require('./periodData');
 const { getCashOverview } = require('./cashFlow');
+const { getBudgetOverview } = require('./budget');
 
 // Projeção mês a mês (período de fatura, dia 11 a 10) com e sem um cenário
 // hipotético — nada aqui é gravado no banco. Segue a mesma regra do Painel:
@@ -113,10 +114,16 @@ async function getBaseBalances(keys, todayKey) {
   if (baseCache && baseCache.key === cacheKey && Date.now() - baseCache.at < BASE_TTL_MS) return baseCache.map;
   const cash = await getCashOverview();
   const map = new Map([[todayKey, cash.result.finalWithOthers]]);
+  // Período futuro ainda não tem os gastos do dia a dia lançados (feira,
+  // lanches, ração…): desconta o que falta pra completar os tetos — o que
+  // já estiver lançado já está dentro do saldo do período.
+  const budgetGap = new Map();
   for (const key of keys.slice(1)) {
     map.set(key, (await getPeriodData(key)).balance);
+    const budget = await getBudgetOverview(key);
+    budgetGap.set(key, Math.max(round2(budget.totals.limits - budget.totals.spentInBudgets), 0));
   }
-  baseCache = { key: cacheKey, at: Date.now(), map };
+  baseCache = { key: cacheKey, at: Date.now(), map, budgetGap };
   return map;
 }
 
@@ -128,6 +135,7 @@ async function getProjection({ months = 8, scenarios = [], extras } = {}) {
 
   const baseByKey = await getBaseBalances(keys, todayKey);
   const common = buildCommonItems(extras);
+  for (const [key, gap] of baseCache.budgetGap) addItem(common, key, 'Gastos do dia a dia previstos (tetos)', -gap);
   const commonFor = (key) => [...(common.get(key) || [])];
 
   return {

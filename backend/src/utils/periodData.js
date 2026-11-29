@@ -1,5 +1,5 @@
 const prisma = require('../db');
-const { shiftMonthKey, invoicePeriodForMonthParam, addMonths } = require('./dates');
+const { shiftMonthKey, invoicePeriodForMonthParam, addMonths, periodLabelForDate } = require('./dates');
 const { round2, sum, groupSumByEntity } = require('./aggregate');
 const { materializeRecurringForMonth } = require('./recurring');
 const { materializeRecurringIncomeForMonth } = require('./recurringIncome');
@@ -94,9 +94,17 @@ async function getPeriodData(monthParam) {
       getUsedCreditLimits(linkedCards),
       getDynamicCreditLimits(linkedCards),
     ]);
+    // Período atual: vale o saldo do Flash AGORA (é o que dá pra sacar de
+    // verdade, ver Caixa). Qualquer outro período (futuro ou passado): vale
+    // o que foi depositado NAQUELE período menos o que foi gasto no cartão
+    // NAQUELE período — usar o saldo de hoje em todo mês contava errado.
+    const isCurrentPeriod = monthParam === periodLabelForDate(new Date());
     linkedCardDetails = linkedCards.map((card) => {
-      const limit = dynamicByCard.get(card.id) ?? card.creditLimit ?? 0;
-      const used = usedByCard.get(card.id) ?? 0;
+      const onCard = expenses.filter((e) => e.paymentMethodId === card.id);
+      const limit = isCurrentPeriod
+        ? dynamicByCard.get(card.id) ?? card.creditLimit ?? 0
+        : sum(incomes.filter((i) => i.type === card.creditLimitIncomeType), 'amount') || card.creditLimit || 0;
+      const used = isCurrentPeriod ? usedByCard.get(card.id) ?? 0 : round2(sum(onCard, 'amount'));
       const available = Math.max(round2(limit - used), 0);
       return {
         cardId: card.id,
@@ -107,12 +115,22 @@ async function getPeriodData(monthParam) {
         available,
         feeRate: WITHDRAWAL_FEE_RATES[1],
         netWithdrawable: round2(available * (1 - WITHDRAWAL_FEE_RATES[1])),
+        // Fora do período atual, os SEUS gastos no Flash já entram em "seus
+        // gastos" do período — então a receita do Flash precisa incluir
+        // esse pedaço de volta, senão ele seria descontado duas vezes.
+        selfSpent: isCurrentPeriod ? 0 : round2(sum(onCard.filter((e) => e.person?.isSelf && !e.payrollDeducted), 'amount')),
       };
     });
     const detailByType = new Map(linkedCardDetails.map((d) => [d.incomeType, d]));
+    const counted = new Set();
     incomesForBalance = incomes.map((i) => {
       const detail = detailByType.get(i.type);
-      return detail ? { ...i, amount: detail.netWithdrawable } : i;
+      if (!detail) return i;
+      // Mais de uma receita do mesmo tipo no período: o valor ajustado vai
+      // numa só, as outras ficam zeradas (já estão somadas no limite).
+      if (counted.has(i.type)) return { ...i, amount: 0 };
+      counted.add(i.type);
+      return { ...i, amount: round2(detail.netWithdrawable + detail.selfSpent) };
     });
   }
   const incomeRegular = round2(sum(incomesForBalance, 'amount'));
@@ -126,7 +144,15 @@ async function getPeriodData(monthParam) {
   // Abatimento é a outra pessoa te pagando MENOS na fatura (ex: parcela de
   // um empréstimo que você pegou com ela) — a fatura do dia 10 continua
   // cheia, então quem cobre essa diferença é você: entra como dívida sua.
-  const abatements = round2(sum(payments.filter((p) => p.selfCovers), 'amount'));
+  // Só vale do período atual pra frente: nos períodos já fechados, o
+  // Abatimento foi usado pra registrar o acerto final das faturas (ex:
+  // "pagamento final das despesas dos cartões"), não um "pagar menos", e
+  // contar isso como dívida sua afundaria o histórico. Abatimento no seu
+  // próprio nome nunca é dívida sua com você mesmo.
+  const isClosedPeriod = monthParam < periodLabelForDate(new Date());
+  const abatements = isClosedPeriod
+    ? 0
+    : round2(sum(payments.filter((p) => p.selfCovers && !p.person?.isSelf), 'amount'));
 
   return {
     start,
