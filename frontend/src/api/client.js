@@ -113,5 +113,6 @@ export const api = {
   summary: {
     get: (month) => request(`/summary${qs({ month })}`),
     history: (months) => request(`/summary/history${qs({ months })}`),
+    projection: (body) => request('/summary/projection', { method: 'POST', body: JSON.stringify(body) }),
   },
 };

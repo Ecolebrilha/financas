@@ -7,10 +7,17 @@ const { getCardInvoices } = require('../utils/cards');
 const { billingDateWhere } = require('../utils/billing');
 const { getPeriodData, buildWithdrawalAdvice } = require('../utils/periodData');
 const { getCashOverview } = require('../utils/cashFlow');
+const { getProjection } = require('../utils/projection');
 
 const router = express.Router();
 
 // Comparativo entre meses (para a página de histórico). Ex: /history?months=12
+// Projeção com cenários hipotéticos (ex: assinar um carro) — não grava
+// nada, só simula. Corpo: { months, scenarios: [...], extras: {...} }.
+router.post('/projection', async (req, res) => {
+  res.json(await getProjection(req.body || {}));
+});
+
 router.get('/history', async (req, res) => {
   const n = Math.min(Number(req.query.months) || 12, 36);
   const today = new Date();

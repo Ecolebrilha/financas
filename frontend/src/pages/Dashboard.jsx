@@ -7,6 +7,7 @@ import Card from '../components/Card';
 import PeriodPicker from '../components/PeriodPicker';
 import MonthOverview from '../components/MonthOverview';
 import CardWithdrawalAdvice from '../components/CardWithdrawalAdvice';
+import ProjectionCard from '../components/ProjectionCard';
 import PersonBreakdown from '../components/PersonBreakdown';
 import BarListChart from '../components/BarListChart';
 import CardDueList from '../components/CardDueList';
@@ -174,6 +175,8 @@ export default function Dashboard() {
             />
             <CardWithdrawalAdvice data={summary.cardWithdrawal} />
           </Card>
+
+          <ProjectionCard />
 
           <Card
             title="Gasto por pessoa"
