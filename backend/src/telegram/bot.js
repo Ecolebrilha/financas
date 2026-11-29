@@ -28,16 +28,25 @@ async function tg(method, payload) {
 const brl = (n) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const ddmm = (d) => `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 
+const MONTH_NAMES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const monthLabel = (d) => `${MONTH_NAMES[d.getUTCMonth()]}/${d.getUTCFullYear()}`;
+
 const HELP = [
-  '<b>Como lançar</b> (qualquer ordem):',
+  '<b>Gasto</b> (palavras em qualquer ordem):',
   '• <code>25,90 açaí ifood</code> → Pix, seu, hoje',
-  '• <code>40 tênis renner 3x sogra</code> → cartão Renner, 3 parcelas de R$ 40, da Sogra',
-  '• <code>45 farmácia bradesco ontem</code>',
-  '• <code>18 pudim flash esposa 27/11</code>',
+  '• <code>45 farmácia bradesco ontem</code> · <code>18 pudim flash esposa 27/11</code>',
+  '• <code>40 tênis renner 3x sogra</code> → 3 parcelas de R$ 40 da Sogra',
+  '• <code>75 c&amp;a parcela 6/8</code> → lança da 6ª à 8ª parcela',
+  '• <code>120 tv bradesco fatura jan</code> → fatura prevista (jan, 01/2027, jan/27)',
+  '• <code>90 pizza dividida sogra esposa eu</code> → divide igual',
+  '• <code>90 pizza sogra 40 esposa 30 eu 20</code> → divide com valores',
   '• <code>30 estorno camisa nubank</code> → estorno',
+  '• <code>71,19 figueiras pix separar</code> → ainda não paguei (vai pra Caixa)',
+  '• <code>31,40 meu tudo folha</code> → descontado em folha',
   '• <code>15 lanche #pet</code> → força a categoria',
   '',
   '<b>Abatimento</b>: <code>abateu 50 sogra aluguel</code>',
+  '<b>Receita</b>: <code>receita 600 brinde da confra</code>',
   '',
   '<b>Comandos</b>:',
   '/saldo — quanto falta/sobra até o dia 10 (Caixa)',
@@ -57,28 +66,64 @@ async function loadLists() {
 const undoKeyboard = (data) => ({ inline_keyboard: [[{ text: '↩️ Desfazer', callback_data: data }]] });
 
 async function launchExpense(p) {
-  // Mesma regra do POST /expenses: cartão que vence 1 mês depois da compra
-  // (ex: Renner) já grava a fatura certa.
-  const billingDate = p.method.dueDateFollowsPurchase ? addMonths(p.date, 1) : null;
-  const result = await createExpenseWithInstallments({
-    description: p.description,
-    amount: p.isRefund ? -p.amount : p.amount,
-    date: p.date,
-    billingDate,
-    personId: p.person.id,
-    paymentMethodId: p.method.id,
-    categoryId: p.category.id,
-    notes: 'Lançado pelo Telegram',
-    installmentNumber: p.installments ? 1 : null,
-    installmentTotal: p.installments,
-    generateFuture: !!p.installments,
+  // Etiqueta do lote nas observações: o "Desfazer" apaga tudo que esse
+  // lançamento criou (divisão em várias pessoas, todas as parcelas) e
+  // continua funcionando mesmo depois de o servidor reiniciar.
+  const ref = crypto.randomBytes(4).toString('hex');
+  // Fatura prevista informada vale; senão, mesma regra do POST /expenses
+  // pra cartão que vence 1 mês depois da compra (ex: Renner).
+  const billingDate = p.billingMonth || (p.method.dueDateFollowsPurchase ? addMonths(p.date, 1) : null);
+  for (const share of p.shares) {
+    const isSelf = share.person.isSelf;
+    await createExpenseWithInstallments({
+      description: p.description,
+      amount: p.isRefund ? -share.amount : share.amount,
+      date: p.date,
+      billingDate,
+      personId: share.person.id,
+      paymentMethodId: p.method.id,
+      categoryId: p.category.id,
+      notes: `Lançado pelo Telegram #${ref}`,
+      unpaid: isSelf && p.unpaid,
+      payrollDeducted: isSelf && p.payroll,
+      installmentNumber: p.installments ? p.installmentStart : null,
+      installmentTotal: p.installments,
+      generateFuture: !!p.installments,
+    });
+  }
+
+  const count = p.installments ? p.installments - p.installmentStart + 1 : 1;
+  const head = `✅ <b>${escapeHtml(p.description)}</b> — ${p.isRefund ? 'estorno ' : ''}${brl(p.total)}`;
+  const lines = [p.installments ? `${head} por parcela` : head];
+  if (p.installments) {
+    lines.push(
+      p.installmentStart > 1
+        ? `Parcelas ${p.installmentStart} a ${p.installments} de ${p.installments} (${count} lançadas, total ${brl(p.total * count)})`
+        : `${p.installments}x (total ${brl(p.total * p.installments)})`,
+    );
+  }
+  if (p.isSplit) {
+    lines.push(`Dividida: ${p.shares.map((s) => `${escapeHtml(s.person.name)} ${brl(s.amount)}`).join(' · ')}`);
+  }
+  const who = p.isSplit ? '' : ` · ${escapeHtml(p.shares[0].person.name)}`;
+  lines.push(`${escapeHtml(p.method.name)}${who} · ${escapeHtml(p.category.name)} · ${ddmm(p.date)}`);
+  const extras = [];
+  if (p.billingMonth) extras.push(`fatura de ${monthLabel(p.billingMonth)}`);
+  if (p.unpaid) extras.push('separado na Caixa (ainda não pago)');
+  if (p.payroll) extras.push('descontado em folha (fora dos totais)');
+  if (extras.length) lines.push(extras.join(' · '));
+  return { text: lines.join('\n'), undo: `ub:${ref}` };
+}
+
+async function launchIncome(p) {
+  const income = await prisma.income.create({
+    data: { description: p.description, amount: p.amount, date: p.date, type: p.type, personId: p.person?.id || null, notes: 'Lançado pelo Telegram' },
   });
-  const undo = Array.isArray(result) ? `ug:${result[0].installmentGroupId}` : `ue:${result.id}`;
-  const lines = [
-    `✅ <b>${escapeHtml(p.description)}</b> — ${p.isRefund ? 'estorno ' : ''}${brl(p.amount)}${p.installments ? ` por parcela · ${p.installments}x (total ${brl(p.amount * p.installments)})` : ''}`,
-    `${escapeHtml(p.method.name)} · ${escapeHtml(p.person.name)} · ${escapeHtml(p.category.name)} · ${ddmm(p.date)}`,
-  ];
-  return { text: lines.join('\n'), undo };
+  const TYPE = { SALARY: 'Salário', BENEFIT: 'Benefício (VA/VR)', SAVINGS_YIELD: 'Rendimento', OTHER: 'Outra receita' };
+  return {
+    text: `✅ Receita <b>${escapeHtml(p.description)}</b> — ${brl(p.amount)} · ${TYPE[p.type] || p.type} · ${ddmm(p.date)}`,
+    undo: `ui:${income.id}`,
+  };
 }
 
 async function launchPayment(p) {
@@ -144,6 +189,8 @@ async function handleUndo(query) {
     if (kind === 'ue') ok = !!(await prisma.expense.delete({ where: { id } }));
     if (kind === 'ug') ok = (await prisma.expense.deleteMany({ where: { installmentGroupId: id } })).count > 0;
     if (kind === 'up') ok = !!(await prisma.payment.delete({ where: { id } }));
+    if (kind === 'ui') ok = !!(await prisma.income.delete({ where: { id } }));
+    if (kind === 'ub') ok = (await prisma.expense.deleteMany({ where: { notes: { contains: `#${id}` } } })).count > 0;
   } catch {
     ok = false;
   }
@@ -178,13 +225,14 @@ async function handleUpdate(update) {
   }
   if (String(chatId) !== String(allowed)) return;
 
-  if (msg.text.startsWith('/') && !/^\/abat/i.test(msg.text)) return handleCommand(chatId, msg.text);
+  if (msg.text.startsWith('/') && !/^\/(abat|receita)/i.test(msg.text)) return handleCommand(chatId, msg.text);
 
   const parsed = parseMessage(msg.text, await loadLists());
   if (parsed.kind === 'error') {
     return tg('sendMessage', { chat_id: chatId, text: `🤔 ${parsed.error}\nMande /ajuda pra ver exemplos.` });
   }
-  const { text, undo } = parsed.kind === 'payment' ? await launchPayment(parsed) : await launchExpense(parsed);
+  const launch = { payment: launchPayment, income: launchIncome, expense: launchExpense }[parsed.kind];
+  const { text, undo } = await launch(parsed);
   return tg('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: undoKeyboard(undo) });
 }
 
