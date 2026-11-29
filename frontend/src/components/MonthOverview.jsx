@@ -30,6 +30,7 @@ export default function MonthOverview({
   isFuture,
   paidExcluded,
   cashAdjustment,
+  cashAdjustmentDetail,
   abatements,
   paymentsList,
   projectedBalance,
@@ -131,7 +132,7 @@ export default function MonthOverview({
           expenses={expensesList}
           owedByPerson={owedByPerson}
           payments={paymentsList}
-          totals={{ income, incomeRegular, incomeFromOthers, expenses, expensesImmediate, expensesCard, balance, paidExcluded, cashAdjustment, abatements }}
+          totals={{ income, incomeRegular, incomeFromOthers, expenses, expensesImmediate, expensesCard, balance, paidExcluded, cashAdjustment, cashAdjustmentDetail, abatements }}
         />
       )}
     </div>

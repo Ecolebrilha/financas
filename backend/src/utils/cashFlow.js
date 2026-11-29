@@ -73,6 +73,14 @@ async function getCashOverview() {
     }))
     .sort((a, b) => new Date(a.date) - new Date(b.date));
   const upcomingIncomesTotal = round2(sum(upcomingIncomes, 'amount'));
+  // Receitas do período que JÁ caíram — o Painel conta elas como receita,
+  // a Caixa não (já estão dentro do saldo em conta que você informou).
+  // A diferença entre esses dois números é o "ajuste pelo dinheiro real".
+  const receivedIncomes = data.incomesForBalance
+    .filter((i) => new Date(i.date) <= now && !linkedTypes.has(i.type))
+    .map((i) => ({ id: i.id, description: i.description, date: i.date, amount: i.amount }))
+    .sort((a, b) => new Date(a.date) - new Date(b.date));
+  const receivedIncomesTotal = round2(sum(receivedIncomes, 'amount'));
 
   // O que os outros ainda vão te mandar (Pix/Flash do período). Os
   // abatimentos já recebidos são de dívidas de cartão, não desses Pix/Flash,
@@ -112,7 +120,10 @@ async function getCashOverview() {
   const cardsOther = Math.max(round2(data.selfExpensesCard - sum(cards, 'own')), 0);
   const creditIds = new Set(cardInvoices.filter((c) => c.paymentMethod.type === 'CREDIT_CARD').map((c) => c.paymentMethod.id));
   const otherItems = data.expenses
-    .filter((e) => e.person?.isSelf && !IMMEDIATE_TYPES.includes(e.paymentMethod?.type) && !creditIds.has(e.paymentMethodId))
+    .filter(
+      (e) =>
+        e.person?.isSelf && !e.payrollDeducted && !IMMEDIATE_TYPES.includes(e.paymentMethod?.type) && !creditIds.has(e.paymentMethodId),
+    )
     .map(toItem);
   // Abatimentos do período: a pessoa paga menos na fatura, você cobre.
   const abatementItems = data.payments
@@ -147,6 +158,7 @@ async function getCashOverview() {
     },
     outgoing: { cards, other: cardsOther, otherItems, abatements: { items: abatementItems, total: data.abatements }, total: outgoingTotal },
     result: { readyNow, freeAfterSeparating, finalWithOthers, finalWithoutOthers },
+    reconciliation: { receivedIncomes, receivedIncomesTotal },
     withdrawal,
   };
 }

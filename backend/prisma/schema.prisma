@@ -143,6 +143,9 @@ model Expense {
   // pago é só desligar essa flag. Não muda nada no Painel (lá continua
   // contando como gasto já feito).
   unpaid          Boolean  @default(false)
+  // Descontado direto na folha (ex: consignado) — continua listado, mas
+  // não é dívida a pagar nem entra em nenhum total/saldo.
+  payrollDeducted Boolean  @default(false)
 
   personId        String
   person          Person   @relation(fields: [personId], references: [id])

@@ -75,9 +75,12 @@ function SubList({ label, items, renderExtra }) {
 // Gasto por pessoa) e o que são os SEUS gastos (o que já saiu do bolso
 // vs. a dívida de cartão que ainda vai vencer).
 export default function BalanceDetailModal({ onClose, incomes, expenses, owedByPerson, payments = [], totals }) {
-  const selfExpenses = expenses.filter((e) => e.person?.isSelf);
+  const ownExpenses = expenses.filter((e) => e.person?.isSelf);
+  const selfExpenses = ownExpenses.filter((e) => !e.payrollDeducted);
+  const payroll = ownExpenses.filter((e) => e.payrollDeducted);
   const immediate = selfExpenses.filter((e) => IMMEDIATE_TYPES.includes(e.paymentMethod?.type));
   const card = selfExpenses.filter((e) => !IMMEDIATE_TYPES.includes(e.paymentMethod?.type));
+  const adj = totals.cashAdjustmentDetail;
 
   return (
     <Modal title="De onde vem esse número" onClose={onClose}>
@@ -108,18 +111,35 @@ export default function BalanceDetailModal({ onClose, incomes, expenses, owedByP
           items={payments.filter((p) => p.selfCovers !== false)}
           renderExtra={(p) => p.person?.name}
         />
+        <SubList
+          label="Descontado em folha — não é dívida, fora de todos os totais"
+          items={payroll}
+          renderExtra={(e) =>
+            e.installmentTotal ? `${e.paymentMethod?.name} · parcela ${e.installmentNumber}/${e.installmentTotal}` : e.paymentMethod?.name
+          }
+        />
       </Section>
 
-      {totals.cashAdjustment !== 0 && totals.cashAdjustment != null && (
-        <div className="mb-2 flex items-start justify-between gap-3">
-          <span className="text-xs text-muted">
-            Ajuste pelo dinheiro real (Caixa): saldo em conta e Flash no lugar do que já foi recebido, menos o que está separado
-          </span>
-          <span className="text-sm font-medium tabular-nums shrink-0">
-            {totals.cashAdjustment > 0 ? '+ ' : '− '}
-            {formatCurrency(Math.abs(totals.cashAdjustment))}
-          </span>
-        </div>
+      {adj && (
+        <Section title="Ajuste pelo dinheiro real (Caixa)" color={undefined} total={totals.cashAdjustment}>
+          <p className="text-xs text-muted mb-2">
+            Receita que já caiu está dentro do dinheiro em conta — então ela sai da conta e entra o saldo real que você informou.
+          </p>
+          <SubList label={`Receita já recebida (sai) — − ${formatCurrency(adj.receivedIncomesTotal)}`} items={adj.receivedIncomes} />
+          <div className="py-1.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm">Dinheiro real em conta (entra)</p>
+              <p className="text-xs text-muted">informado em {formatDate(adj.accountUpdatedAt)} — atualize na aba Caixa</p>
+            </div>
+            <span className="text-sm font-medium tabular-nums shrink-0">+ {formatCurrency(adj.accountBalance)}</span>
+          </div>
+          <SubList label={`Separado pra pagar por fora (sai) — − ${formatCurrency(adj.separateTotal)}`} items={adj.separateItems} />
+          {adj.separateItems.length === 0 && <p className="text-xs text-muted">Separado pra pagar por fora: nada (R$ 0,00)</p>}
+          <p className="text-xs text-muted mt-1">
+            {formatCurrency(adj.accountBalance)} − {formatCurrency(adj.receivedIncomesTotal)} − {formatCurrency(adj.separateTotal)} ={' '}
+            {formatCurrency(totals.cashAdjustment)}
+          </p>
+        </Section>
       )}
       <div className="pt-2 border-t border-black/5 dark:border-white/10 flex items-center justify-between">
         <span className="text-sm font-semibold">{totals.paidExcluded ? 'Saldo (igual ao da Caixa)' : 'Saldo (receita − seus gastos)'}</span>

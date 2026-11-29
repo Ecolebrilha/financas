@@ -82,6 +82,7 @@ async function getCardInvoices(monthParam) {
         installmentTotal: e.installmentTotal,
         installmentGroupId: e.installmentGroupId,
         unpaid: e.unpaid,
+        payrollDeducted: e.payrollDeducted,
       });
       bucket.spent += e.amount;
       if (e.settledAt) bucket.settled += e.amount;
@@ -217,6 +218,7 @@ async function getUsedLimitDetail(cardId) {
       billingDate: e.billingDate,
       installmentGroupId: e.installmentGroupId,
       unpaid: e.unpaid,
+      payrollDeducted: e.payrollDeducted,
     }))
     .sort((a, b) => a.periodLabel.localeCompare(b.periodLabel) || new Date(a.date) - new Date(b.date));
 

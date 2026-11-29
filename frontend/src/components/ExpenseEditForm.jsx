@@ -19,6 +19,7 @@ export default function ExpenseEditForm({ expense, onSave, onCancel, saving }) {
     installmentTotal: expense.installmentTotal || '',
     billingDate: expense.billingDate ? toInputMonth(expense.billingDate) : '',
     unpaid: !!expense.unpaid,
+    payrollDeducted: !!expense.payrollDeducted,
   });
 
   // Só Pix/Débito faz sentido como "ainda não paguei" (cartão já vira fatura,
@@ -48,6 +49,7 @@ export default function ExpenseEditForm({ expense, onSave, onCancel, saving }) {
       installmentTotal: form.installmentTotal ? Number(form.installmentTotal) : null,
       billingDate: form.billingDate ? `${form.billingDate}-01` : null,
       ...(expense.unpaid !== undefined ? { unpaid: canMarkUnpaid && form.unpaid } : {}),
+      ...(expense.payrollDeducted !== undefined ? { payrollDeducted: form.payrollDeducted } : {}),
     });
   }
 
@@ -96,6 +98,15 @@ export default function ExpenseEditForm({ expense, onSave, onCancel, saving }) {
           <span>
             Ainda não paguei esse valor — preciso separar o dinheiro
             <span className="block text-xs text-muted">Aparece na aba Caixa até você marcar como pago.</span>
+          </span>
+        </label>
+      )}
+      {expense.payrollDeducted !== undefined && (
+        <label className="flex items-start gap-2 text-sm text-ink2 dark:text-ink2dk">
+          <input type="checkbox" checked={form.payrollDeducted} onChange={set('payrollDeducted')} className="h-4 w-4 mt-0.5" />
+          <span>
+            Descontado em folha (ex: consignado)
+            <span className="block text-xs text-muted">Continua listado, mas não é dívida e não entra em nenhum total.</span>
           </span>
         </label>
       )}

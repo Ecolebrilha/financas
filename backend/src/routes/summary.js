@@ -114,6 +114,16 @@ router.get('/', async (req, res) => {
       paidExcluded: excludesPaid,
       abatements: data.abatements,
       cashAdjustment,
+      cashAdjustmentDetail: excludesPaid
+        ? {
+            receivedIncomes: cash.reconciliation.receivedIncomes,
+            receivedIncomesTotal: cash.reconciliation.receivedIncomesTotal,
+            accountBalance: cash.account.balance,
+            accountUpdatedAt: cash.account.updatedAt,
+            separateItems: cash.separate.items,
+            separateTotal: cash.separate.total,
+          }
+        : null,
       isFuture,
       projectedBalance: isFuture ? projectedBalance : periodBalance,
       carryOver: isFuture ? carryOver : 0,

@@ -56,7 +56,8 @@ async function getPeriodData(monthParam) {
   // Saldo é sempre da sua parte: sua receita menos só os SEUS gastos — o
   // que as outras pessoas gastaram nos cartões compartilhados é cobrança
   // (ver Vencimento dos cartões), não dinheiro seu de fato.
-  const selfPeriodExpenses = expenses.filter((e) => e.person?.isSelf);
+  // Descontado em folha (consignado) não é dívida nem sai da conta.
+  const selfPeriodExpenses = expenses.filter((e) => e.person?.isSelf && !e.payrollDeducted);
   const selfExpenses = round2(sum(selfPeriodExpenses, 'amount'));
   // Dentro dos SEUS gastos, separa o que já saiu de verdade do seu
   // bolso (Pix/Débito/Flash — pago na hora, não tem fatura; Flash é
