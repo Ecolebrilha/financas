@@ -12,40 +12,53 @@ function round2(n) {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
-// Texto pronto pra colar e mandar pra pessoa (WhatsApp etc): cada gasto
-// listado, estornos e abatimentos separados, e o total pendente no final.
+// Texto pronto pra colar e mandar pra pessoa (WhatsApp etc): gastos
+// agrupados por cartão/forma de pagamento, cada grupo em ordem de compra
+// com as parcelas e a soma do cartão; depois abatimentos e o total.
 function buildStatementText(group, period) {
   const lines = [`Extrato de ${group.person.name} — ${formatPeriodRange(period.start, period.end)}`, ''];
 
-  const installmentSuffix = (e) => (e.installmentTotal ? ` (${e.installmentNumber}/${e.installmentTotal})` : '');
+  const installmentSuffix = (e) => (e.installmentTotal > 1 ? ` (parcela ${e.installmentNumber}/${e.installmentTotal})` : '');
 
-  if (group.normal.length > 0) {
-    lines.push('Gastos:');
-    for (const e of group.normal) {
+  const byMethod = new Map();
+  for (const e of group.items) {
+    const key = e.paymentMethod?.id || 'none';
+    if (!byMethod.has(key)) byMethod.set(key, { method: e.paymentMethod, items: [] });
+    byMethod.get(key).items.push(e);
+  }
+  const methodGroups = Array.from(byMethod.values()).sort(
+    (a, b) => (a.method?.sortOrder ?? 999) - (b.method?.sortOrder ?? 999) || (a.method?.name || '').localeCompare(b.method?.name || ''),
+  );
+
+  for (const { method, items } of methodGroups) {
+    const sorted = items.slice().sort((a, b) => new Date(a.date) - new Date(b.date));
+    const subtotal = round2(sorted.reduce((s, e) => s + e.amount, 0));
+    lines.push(`*${method?.name || 'Sem forma de pagamento'}*`);
+    for (const e of sorted) {
+      const tags = [e.amount < 0 ? 'estorno' : null, e.settledAt ? 'já quitado' : null].filter(Boolean);
       lines.push(
-        `• ${formatDate(e.date)} - ${e.description}${installmentSuffix(e)} - ${formatCurrency(e.amount)}${e.settledAt ? ' (já quitado)' : ''}`,
+        `• ${formatDate(e.date)} - ${e.description}${installmentSuffix(e)} - ${formatCurrency(e.amount)}${tags.length ? ` (${tags.join(', ')})` : ''}`,
       );
     }
+    lines.push(`Total ${method?.name || 'sem forma de pagamento'}: ${formatCurrency(subtotal)}`);
     lines.push('');
   }
 
-  if (group.refunds.length > 0) {
-    lines.push('Estornos:');
-    for (const e of group.refunds) {
-      lines.push(`• ${formatDate(e.date)} - ${e.description}${installmentSuffix(e)} - ${formatCurrency(e.amount)}`);
-    }
-    lines.push('');
-  }
+  const itemsTotal = round2(group.items.reduce((s, e) => s + e.amount, 0));
+  lines.push(`Total dos gastos: ${formatCurrency(itemsTotal)}`);
 
   if (group.payments.length > 0) {
-    lines.push('Abatimentos já registrados:');
-    for (const p of group.payments) {
+    lines.push('');
+    lines.push('*Abatimentos*');
+    for (const p of group.payments.slice().sort((a, b) => new Date(a.date) - new Date(b.date))) {
       lines.push(`• ${formatDate(p.date)} - ${p.notes || 'Abatimento'} - -${formatCurrency(p.amount)}`);
     }
-    lines.push('');
+    const paymentsTotal = round2(group.payments.reduce((s, p) => s + p.amount, 0));
+    lines.push(`Total abatido: -${formatCurrency(paymentsTotal)}`);
   }
 
-  lines.push(`Total pendente: ${formatCurrency(group.pending)}`);
+  lines.push('');
+  lines.push(`*Total pendente: ${formatCurrency(group.pending)}*`);
   return lines.join('\n');
 }
 
