@@ -11,10 +11,11 @@ import { formatCurrency, formatMonthLabel, formatMonthShort } from '../lib/forma
 // com cada opção, sem lançar nada de verdade. Os valores do cenário ficam
 // salvos só neste aparelho (é rascunho de decisão, não dado do app).
 
-// v2: Sogra com 600 na 1ª parcela e salário de aniversário/férias pelo
-// salário base do contracheque (2.092) — troca a chave pra não ficar preso
-// nos valores antigos salvos no aparelho.
-const STORAGE_KEY = 'financas_projection_v2';
+// v3: Esposa contribui 400 fixos/mês (sem gasolina) e a Sogra 600 + a
+// gasolina dela, então a gasolina que sobra pra você é o total menos a
+// parte da Sogra — troca a chave pra não ficar preso nos valores antigos
+// salvos no aparelho.
+const STORAGE_KEY = 'financas_projection_v3';
 
 const CAR_BASE = {
   signDate: '2026-11-30',
@@ -22,7 +23,9 @@ const CAR_BASE = {
   esposaLater: 400,
   sograShare: 600,
   esposaShare: 400,
-  selfGas: 339.44,
+  // Gasolina total 468,51 − parte da Sogra 64,38 (a Esposa paga 400 fixos,
+  // sem gasolina à parte).
+  selfGas: 404.13,
   loanAmount: 970,
   loanInstallment: 131.51,
   loanCount: 10,
@@ -149,9 +152,9 @@ function ConfigModal({ config, onSave, onClose }) {
               <NumberField label="Dias até chegar" step="1" value={s.arrivalDays} onChange={setScenario(idx, 'arrivalDays')} />
               <NumberField label="Sogra paga agora" value={s.sograNow} onChange={setScenario(idx, 'sograNow')} />
               <NumberField label="Esposa devolve mês que vem" value={s.esposaLater} onChange={setScenario(idx, 'esposaLater')} />
-              <NumberField label="Sogra por mês" value={s.sograShare} onChange={setScenario(idx, 'sograShare')} />
-              <NumberField label="Esposa por mês" value={s.esposaShare} onChange={setScenario(idx, 'esposaShare')} />
-              <NumberField label="Sua gasolina/mês" value={s.selfGas} onChange={setScenario(idx, 'selfGas')} />
+              <NumberField label="Sogra por mês (sem gasolina)" value={s.sograShare} onChange={setScenario(idx, 'sograShare')} />
+              <NumberField label="Esposa por mês (fixo)" value={s.esposaShare} onChange={setScenario(idx, 'esposaShare')} />
+              <NumberField label="Sua gasolina/mês (total − Sogra)" value={s.selfGas} onChange={setScenario(idx, 'selfGas')} />
               <NumberField label="Nº de parcelas" step="1" value={s.totalInstallments} onChange={setScenario(idx, 'totalInstallments')} />
               <NumberField label="Saque (R$)" value={s.loanAmount} onChange={setScenario(idx, 'loanAmount')} />
               <NumberField label="Parcela do saque" value={s.loanInstallment} onChange={setScenario(idx, 'loanInstallment')} />
