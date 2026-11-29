@@ -8,6 +8,7 @@ import PeriodPicker from '../components/PeriodPicker';
 import MonthOverview from '../components/MonthOverview';
 import CardWithdrawalAdvice from '../components/CardWithdrawalAdvice';
 import ProjectionCard from '../components/ProjectionCard';
+import BudgetCard from '../components/BudgetCard';
 import PersonBreakdown from '../components/PersonBreakdown';
 import BarListChart from '../components/BarListChart';
 import CardDueList from '../components/CardDueList';
@@ -22,7 +23,7 @@ import { IconEdit, IconPlus, IconTrash } from '../components/icons';
 import { currentPeriodLabel, formatCurrency, formatDate } from '../lib/format';
 
 export default function Dashboard() {
-  const { paymentMethods, activePeople, reload: reloadAppData } = useAppData();
+  const { paymentMethods, activePeople, categories, reload: reloadAppData } = useAppData();
   const showToast = useToast();
   const [month, setMonth] = useState(currentPeriodLabel());
   const [summary, setSummary] = useState(null);
@@ -175,6 +176,8 @@ export default function Dashboard() {
             />
             <CardWithdrawalAdvice data={summary.cardWithdrawal} />
           </Card>
+
+          <BudgetCard month={month} refreshKey={summary} categories={categories} />
 
           <ProjectionCard />
 

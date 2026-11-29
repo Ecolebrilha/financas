@@ -11,6 +11,7 @@ const recurringIncomesRouter = require('./routes/recurringIncomes');
 const paymentsRouter = require('./routes/payments');
 const summaryRouter = require('./routes/summary');
 const cashRouter = require('./routes/cash');
+const budgetsRouter = require('./routes/budgets');
 const requireAuth = require('./middleware/auth');
 const telegram = require('./telegram/bot');
 
@@ -36,6 +37,7 @@ app.use('/api/recurring-incomes', recurringIncomesRouter);
 app.use('/api/payments', paymentsRouter);
 app.use('/api/summary', summaryRouter);
 app.use('/api/cash', cashRouter);
+app.use('/api/budgets', budgetsRouter);
 
 app.use((req, res) => {
   res.status(404).json({ error: 'Rota não encontrada' });

@@ -4,6 +4,8 @@ const { createExpenseWithInstallments } = require('../utils/installments');
 const { addMonths } = require('../utils/dates');
 const { getCashOverview } = require('../utils/cashFlow');
 const { parseMessage, norm } = require('./parse');
+const { getCategoryStatus } = require('../utils/budget');
+const { invoicePeriodLabelForExpense } = require('../utils/billing');
 
 // Bot do Telegram pra lançar gasto/abatimento mandando uma mensagem.
 // Só responde ao chat configurado em TELEGRAM_CHAT_ID; sem ele, só diz
@@ -220,6 +222,19 @@ async function handleUndo(query) {
   }
 }
 
+// Depois de lançar um gasto seu do dia a dia, mostra como ficou o teto
+// da categoria naquele período.
+async function budgetStatusLine(p) {
+  if (p.kind !== 'expense' || p.installments || p.payroll || !p.shares.some((s) => s.person.isSelf)) return null;
+  const billingDate = p.billingMonth || (p.method.dueDateFollowsPurchase ? addMonths(p.date, 1) : null);
+  const month = invoicePeriodLabelForExpense({ date: p.date, billingDate, paymentMethod: p.method });
+  const status = await getCategoryStatus(p.category.id, month);
+  if (!status) return null;
+  const left = Math.round((status.limit - status.spent) * 100) / 100;
+  const icon = left < 0 ? '🔴' : status.limit > 0 && status.spent / status.limit >= 0.85 ? '🟡' : '🟢';
+  return `${icon} Teto ${escapeHtml(p.category.name)}: ${brl(status.spent)} de ${brl(status.limit)} — ${left < 0 ? `passou ${brl(-left)}` : `restam ${brl(left)}`}`;
+}
+
 const launching = new Set();
 
 async function handleConfirm(query) {
@@ -250,7 +265,8 @@ async function handleConfirm(query) {
     if (parsed.kind === 'error') return edit(`🤔 ${escapeHtml(parsed.error)}`);
     const launch = { payment: launchPayment, income: launchIncome, expense: launchExpense }[parsed.kind];
     const undo = await launch(parsed, original.message_id);
-    return edit(`✅ Lançado\n${describe(parsed)}`, { reply_markup: undoKeyboard(undo) });
+    const budgetLine = await budgetStatusLine(parsed).catch(() => null);
+    return edit(`✅ Lançado\n${describe(parsed)}${budgetLine ? `\n${budgetLine}` : ''}`, { reply_markup: undoKeyboard(undo) });
   } finally {
     launching.delete(original.message_id);
   }

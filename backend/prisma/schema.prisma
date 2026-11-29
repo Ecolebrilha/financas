@@ -50,6 +50,7 @@ model Category {
 
   expenses          Expense[]
   recurringExpenses RecurringExpense[]
+  budget            Budget?
 }
 
 model PaymentMethod {
@@ -252,4 +253,18 @@ model CashPosition {
   id             String   @id @default("main")
   accountBalance Float    @default(0)
   updatedAt      DateTime @updatedAt
+}
+
+// Teto de gastos do dia a dia por categoria (por período de fatura). Conta
+// só os SEUS gastos avulsos — gasto fixo recorrente e parcela já são
+// compromisso firmado e aparecem à parte no Painel.
+model Budget {
+  id           String   @id @default(cuid())
+  categoryId   String   @unique
+  category     Category @relation(fields: [categoryId], references: [id])
+  monthlyLimit Float
+  // Lembrete do que esse teto cobre (ex: "feira 300 + lanches 350").
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 }

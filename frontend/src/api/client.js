@@ -106,6 +106,10 @@ export const api = {
     update: (id, data) => request(`/payments/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     remove: (id) => request(`/payments/${id}`, { method: 'DELETE' }),
   },
+  budgets: {
+    get: (month) => request(`/budgets${qs({ month })}`),
+    set: (categoryId, data) => request(`/budgets/${categoryId}`, { method: 'PUT', body: JSON.stringify(data) }),
+  },
   cash: {
     get: () => request('/cash'),
     setBalance: (amount) => request('/cash/balance', { method: 'PUT', body: JSON.stringify({ amount }) }),
