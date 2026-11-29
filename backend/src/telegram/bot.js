@@ -48,6 +48,8 @@ const HELP = [
   '<b>Abatimento</b>: <code>abateu 50 sogra aluguel</code>',
   '<b>Receita</b>: <code>receita 600 brinde da confra</code>',
   '',
+  'Antes de lançar, sempre mostro um resumo pra você tocar em ✅ Lançar ou ❌ Cancelar. Depois de lançado, ainda dá pra ↩️ Desfazer.',
+  '',
   '<b>Comandos</b>:',
   '/saldo — quanto falta/sobra até o dia 10 (Caixa)',
   '/conta 762,06 — atualiza o saldo em conta',
@@ -64,12 +66,51 @@ async function loadLists() {
 }
 
 const undoKeyboard = (data) => ({ inline_keyboard: [[{ text: '↩️ Desfazer', callback_data: data }]] });
+const confirmKeyboard = {
+  inline_keyboard: [[{ text: '✅ Lançar', callback_data: 'ok' }, { text: '❌ Cancelar', callback_data: 'no' }]],
+};
+const INCOME_TYPE = { SALARY: 'Salário', BENEFIT: 'Benefício (VA/VR)', SAVINGS_YIELD: 'Rendimento', OTHER: 'Outra receita' };
 
-async function launchExpense(p) {
-  // Etiqueta do lote nas observações: o "Desfazer" apaga tudo que esse
-  // lançamento criou (divisão em várias pessoas, todas as parcelas) e
-  // continua funcionando mesmo depois de o servidor reiniciar.
-  const ref = crypto.randomBytes(4).toString('hex');
+// Resumo do que vai ser (ou foi) lançado — o mesmo texto aparece na
+// confirmação e depois de lançar.
+function describe(p) {
+  if (p.kind === 'payment') {
+    return [`Abatimento de <b>${escapeHtml(p.person.name)}</b> — ${brl(p.amount)}`, `${ddmm(p.date)}${p.notes ? ` · ${escapeHtml(p.notes)}` : ''}`].join('\n');
+  }
+  if (p.kind === 'income') {
+    return [`Receita <b>${escapeHtml(p.description)}</b> — ${brl(p.amount)}`, `${INCOME_TYPE[p.type] || p.type} · ${ddmm(p.date)}`].join('\n');
+  }
+  const count = p.installments ? p.installments - p.installmentStart + 1 : 1;
+  const head = `<b>${escapeHtml(p.description)}</b> — ${p.isRefund ? 'estorno ' : ''}${brl(p.total)}`;
+  const lines = [p.installments ? `${head} por parcela` : head];
+  if (p.installments) {
+    lines.push(
+      p.installmentStart > 1
+        ? `Parcelas ${p.installmentStart} a ${p.installments} de ${p.installments} (${count} lançamentos, total ${brl(p.total * count)})`
+        : `${p.installments}x (total ${brl(p.total * p.installments)})`,
+    );
+  }
+  if (p.isSplit) {
+    lines.push(`Dividida: ${p.shares.map((s) => `${escapeHtml(s.person.name)} ${brl(s.amount)}`).join(' · ')}`);
+  }
+  const who = p.isSplit ? '' : ` · ${escapeHtml(p.shares[0].person.name)}`;
+  lines.push(`${escapeHtml(p.method.name)}${who} · ${escapeHtml(p.category.name)} · compra ${ddmm(p.date)}`);
+  const extras = [];
+  if (p.billingMonth) extras.push(`fatura de ${monthLabel(p.billingMonth)}`);
+  if (p.unpaid) extras.push('separado na Caixa (ainda não pago)');
+  if (p.payroll) extras.push('descontado em folha (fora dos totais)');
+  if (extras.length) lines.push(extras.join(' · '));
+  return lines.join('\n');
+}
+
+// Etiqueta nas observações ligada à mensagem original: o "Desfazer" apaga
+// tudo que ela criou (todas as pessoas e parcelas), e tocar "Lançar" duas
+// vezes não lança em dobro.
+const tagFor = (messageId) => `[tg:${messageId}]`;
+
+async function launchExpense(p, messageId) {
+  const tag = tagFor(messageId);
+  if (await prisma.expense.count({ where: { notes: { contains: tag } } })) return `ub:${messageId}`;
   // Fatura prevista informada vale; senão, mesma regra do POST /expenses
   // pra cartão que vence 1 mês depois da compra (ex: Renner).
   const billingDate = p.billingMonth || (p.method.dueDateFollowsPurchase ? addMonths(p.date, 1) : null);
@@ -83,7 +124,7 @@ async function launchExpense(p) {
       personId: share.person.id,
       paymentMethodId: p.method.id,
       categoryId: p.category.id,
-      notes: `Lançado pelo Telegram #${ref}`,
+      notes: `Lançado pelo Telegram ${tag}`,
       unpaid: isSelf && p.unpaid,
       payrollDeducted: isSelf && p.payroll,
       installmentNumber: p.installments ? p.installmentStart : null,
@@ -91,49 +132,24 @@ async function launchExpense(p) {
       generateFuture: !!p.installments,
     });
   }
-
-  const count = p.installments ? p.installments - p.installmentStart + 1 : 1;
-  const head = `✅ <b>${escapeHtml(p.description)}</b> — ${p.isRefund ? 'estorno ' : ''}${brl(p.total)}`;
-  const lines = [p.installments ? `${head} por parcela` : head];
-  if (p.installments) {
-    lines.push(
-      p.installmentStart > 1
-        ? `Parcelas ${p.installmentStart} a ${p.installments} de ${p.installments} (${count} lançadas, total ${brl(p.total * count)})`
-        : `${p.installments}x (total ${brl(p.total * p.installments)})`,
-    );
-  }
-  if (p.isSplit) {
-    lines.push(`Dividida: ${p.shares.map((s) => `${escapeHtml(s.person.name)} ${brl(s.amount)}`).join(' · ')}`);
-  }
-  const who = p.isSplit ? '' : ` · ${escapeHtml(p.shares[0].person.name)}`;
-  lines.push(`${escapeHtml(p.method.name)}${who} · ${escapeHtml(p.category.name)} · ${ddmm(p.date)}`);
-  const extras = [];
-  if (p.billingMonth) extras.push(`fatura de ${monthLabel(p.billingMonth)}`);
-  if (p.unpaid) extras.push('separado na Caixa (ainda não pago)');
-  if (p.payroll) extras.push('descontado em folha (fora dos totais)');
-  if (extras.length) lines.push(extras.join(' · '));
-  return { text: lines.join('\n'), undo: `ub:${ref}` };
+  return `ub:${messageId}`;
 }
 
-async function launchIncome(p) {
+async function launchIncome(p, messageId) {
+  const tag = tagFor(messageId);
+  const existing = await prisma.income.findFirst({ where: { notes: { contains: tag } } });
+  if (existing) return `ui:${existing.id}`;
   const income = await prisma.income.create({
-    data: { description: p.description, amount: p.amount, date: p.date, type: p.type, personId: p.person?.id || null, notes: 'Lançado pelo Telegram' },
+    data: { description: p.description, amount: p.amount, date: p.date, type: p.type, personId: p.person?.id || null, notes: `Lançado pelo Telegram ${tag}` },
   });
-  const TYPE = { SALARY: 'Salário', BENEFIT: 'Benefício (VA/VR)', SAVINGS_YIELD: 'Rendimento', OTHER: 'Outra receita' };
-  return {
-    text: `✅ Receita <b>${escapeHtml(p.description)}</b> — ${brl(p.amount)} · ${TYPE[p.type] || p.type} · ${ddmm(p.date)}`,
-    undo: `ui:${income.id}`,
-  };
+  return `ui:${income.id}`;
 }
 
 async function launchPayment(p) {
   const payment = await prisma.payment.create({
     data: { personId: p.person.id, amount: p.amount, date: p.date, notes: p.notes, selfCovers: true },
   });
-  return {
-    text: `✅ Abatimento de <b>${escapeHtml(p.person.name)}</b> — ${brl(p.amount)} · ${ddmm(p.date)}${p.notes ? `\n${escapeHtml(p.notes)}` : ''}`,
-    undo: `up:${payment.id}`,
-  };
+  return `up:${payment.id}`;
 }
 
 function escapeHtml(s) {
@@ -190,7 +206,7 @@ async function handleUndo(query) {
     if (kind === 'ug') ok = (await prisma.expense.deleteMany({ where: { installmentGroupId: id } })).count > 0;
     if (kind === 'up') ok = !!(await prisma.payment.delete({ where: { id } }));
     if (kind === 'ui') ok = !!(await prisma.income.delete({ where: { id } }));
-    if (kind === 'ub') ok = (await prisma.expense.deleteMany({ where: { notes: { contains: `#${id}` } } })).count > 0;
+    if (kind === 'ub') ok = (await prisma.expense.deleteMany({ where: { notes: { contains: tagFor(id) } } })).count > 0;
   } catch {
     ok = false;
   }
@@ -199,8 +215,44 @@ async function handleUndo(query) {
     await tg('editMessageText', {
       chat_id: query.message.chat.id,
       message_id: query.message.message_id,
-      text: `${ok ? '↩️ Desfeito' : '↩️ Já tinha sido apagado'}: ${query.message.text.replace(/^✅\s*/, '')}`,
+      text: `${ok ? '↩️ Desfeito' : '↩️ Já tinha sido apagado'}\n${query.message.text.replace(/^✅ Lançado\s*/, '')}`,
     });
+  }
+}
+
+const launching = new Set();
+
+async function handleConfirm(query) {
+  const chatId = query.message.chat.id;
+  const messageId = query.message.message_id;
+  const edit = (text, extra = {}) => tg('editMessageText', { chat_id: chatId, message_id: messageId, text, parse_mode: 'HTML', ...extra });
+
+  if (query.data === 'no') {
+    await tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Cancelado' });
+    return edit(`❌ Cancelado — nada foi lançado.\n<s>${escapeHtml(query.message.text.replace(/^📝.*\n/, ''))}</s>`);
+  }
+
+  // A confirmação é uma resposta à sua mensagem: relê ela (com a data em
+  // que você mandou, pra "hoje"/"ontem" não mudarem) em vez de guardar
+  // rascunho em memória — funciona mesmo se o servidor tiver reiniciado.
+  const original = query.message.reply_to_message;
+  if (!original?.text) {
+    await tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Não achei a mensagem original' });
+    return edit('⚠️ Não achei a mensagem original. Mande de novo.');
+  }
+  if (launching.has(original.message_id)) {
+    return tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Já está lançando…' });
+  }
+  launching.add(original.message_id);
+  try {
+    await tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Lançando…' });
+    const parsed = parseMessage(original.text, { ...(await loadLists()), now: new Date(original.date * 1000) });
+    if (parsed.kind === 'error') return edit(`🤔 ${escapeHtml(parsed.error)}`);
+    const launch = { payment: launchPayment, income: launchIncome, expense: launchExpense }[parsed.kind];
+    const undo = await launch(parsed, original.message_id);
+    return edit(`✅ Lançado\n${describe(parsed)}`, { reply_markup: undoKeyboard(undo) });
+  } finally {
+    launching.delete(original.message_id);
   }
 }
 
@@ -210,6 +262,7 @@ async function handleUpdate(update) {
   if (update.callback_query) {
     const q = update.callback_query;
     if (!allowed || String(q.message?.chat.id) !== String(allowed)) return;
+    if (q.data === 'ok' || q.data === 'no') return handleConfirm(q);
     return handleUndo(q);
   }
 
@@ -231,9 +284,14 @@ async function handleUpdate(update) {
   if (parsed.kind === 'error') {
     return tg('sendMessage', { chat_id: chatId, text: `🤔 ${parsed.error}\nMande /ajuda pra ver exemplos.` });
   }
-  const launch = { payment: launchPayment, income: launchIncome, expense: launchExpense }[parsed.kind];
-  const { text, undo } = await launch(parsed);
-  return tg('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', reply_markup: undoKeyboard(undo) });
+  // Nada é lançado sem confirmar: mostra o resumo e espera o "Lançar".
+  return tg('sendMessage', {
+    chat_id: chatId,
+    text: `📝 <b>Confere antes de lançar:</b>\n${describe(parsed)}`,
+    parse_mode: 'HTML',
+    reply_to_message_id: msg.message_id,
+    reply_markup: confirmKeyboard,
+  });
 }
 
 // Express handler do webhook. Responde 200 sempre (senão o Telegram fica
