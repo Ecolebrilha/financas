@@ -65,46 +65,63 @@ const selfMonthly = (s) => Number(s.monthly) - Number(s.sograShare) - Number(s.e
 const colorFor = (v) => (v < 0 ? STATUS.critical : STATUS.good);
 const monthShort = (key) => `${formatMonthShort(key)}/${key.slice(2, 4)}`;
 
-function RowDetail({ title, row, onClose }) {
+const signed = (v) => `${v > 0 ? '+ ' : v < 0 ? '− ' : ''}${formatCurrency(Math.abs(v))}`;
+
+function DetailLine({ label, amount }) {
+  return (
+    <li className="py-1.5 flex justify-between gap-3">
+      <span>{label}</span>
+      <span className="tabular-nums font-medium shrink-0" style={{ color: colorFor(amount) }}>
+        {signed(amount)}
+      </span>
+    </li>
+  );
+}
+
+function RowDetail({ title, row, isCurrent, onClose }) {
   return (
     <Modal title={title} onClose={onClose}>
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+        1. {isCurrent ? 'Como está hoje (tela Caixa)' : 'O que já está lançado no app'}
+      </p>
       <ul className="divide-y divide-black/5 dark:divide-white/10 text-sm">
-        <li className="py-2 flex justify-between gap-3">
-          <span>
-            Saldo do período sem nada extra
-            <span className="block text-xs text-muted">o mesmo que o Painel/Caixa mostram hoje</span>
-          </span>
-          <span className="tabular-nums font-medium">{formatCurrency(row.base)}</span>
-        </li>
-        {row.items.map((i, idx) => (
-          <li key={idx} className="py-2 flex justify-between gap-3">
-            <span>{i.label}</span>
-            <span className="tabular-nums font-medium" style={{ color: colorFor(i.amount) }}>
-              {i.amount > 0 ? '+ ' : '− '}
-              {formatCurrency(Math.abs(i.amount))}
-            </span>
-          </li>
+        {row.baseLines.map((l, idx) => (
+          <DetailLine key={idx} label={l.label} amount={l.amount} />
         ))}
-        {row.carriedWithdrawal > 0 && (
-          <li className="py-2 flex justify-between gap-3">
-            <span>Repasse do saque do mês anterior</span>
-            <span className="tabular-nums font-medium" style={{ color: STATUS.critical }}>
-              − {formatCurrency(row.carriedWithdrawal)}
-            </span>
-          </li>
-        )}
       </ul>
-      <div className="border-t border-black/5 dark:border-white/10 mt-2 pt-2 flex justify-between font-bold">
-        <span>{row.result < 0 ? 'Falta' : 'Sobra'}</span>
+      <div className="flex justify-between text-sm font-semibold border-t border-black/10 dark:border-white/10 pt-1.5 mb-3">
+        <span>Saldo do período até aqui</span>
+        <span className="tabular-nums" style={{ color: colorFor(row.base) }}>
+          {formatCurrency(row.base)}
+        </span>
+      </div>
+
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted">2. O que ainda vai acontecer</p>
+      {row.items.length === 0 && row.carriedWithdrawal === 0 ? (
+        <p className="text-sm text-muted py-1">Nada além do que já está lançado.</p>
+      ) : (
+        <ul className="divide-y divide-black/5 dark:divide-white/10 text-sm">
+          {row.items.map((i, idx) => (
+            <DetailLine key={idx} label={i.label} amount={i.amount} />
+          ))}
+          {row.carriedWithdrawal > 0 && <DetailLine label="Repasse do saque feito no mês anterior" amount={-row.carriedWithdrawal} />}
+        </ul>
+      )}
+
+      <div className="border-t border-black/10 dark:border-white/10 mt-2 pt-2 flex justify-between font-bold">
+        <span>{row.result < 0 ? 'Falta no fim do período' : 'Sobra no fim do período'}</span>
         <span className="tabular-nums" style={{ color: colorFor(row.result) }}>
           {formatCurrency(row.result)}
         </span>
       </div>
-      {row.withdrawal && (
+      {row.withdrawal ? (
         <p className="text-xs text-muted mt-2">
-          Pra cobrir, saque recomendado de {formatCurrency(row.withdrawal.amountNeeded)} em {row.withdrawal.installments}x (total{' '}
-          {formatCurrency(row.withdrawal.total)}) — o repasse entra no mês seguinte.
+          Pra cobrir a falta, o recomendado é sacar {formatCurrency(row.withdrawal.amountNeeded)} no limite do cartão em{' '}
+          {row.withdrawal.installments}x (total com taxa {formatCurrency(row.withdrawal.total)}). Esse repasse aparece como saída no(s)
+          mês(es) seguinte(s).
         </p>
+      ) : (
+        <p className="text-xs text-muted mt-2">A sobra não passa pro mês seguinte na simulação — se guardar, ela ajuda nos meses apertados.</p>
       )}
     </Modal>
   );
@@ -219,9 +236,31 @@ export default function ProjectionCard() {
         </button>
       }
     >
-      <p className="text-xs text-muted -mt-1 mb-2">
-        Simulação — nada é lançado. Mês a mês, quanto falta ou sobra em cada opção, já contando o saque recomendado quando falta.
+      <p className="text-xs text-muted -mt-1 mb-3">
+        Simula, mês a mês, quanto vai sobrar ou faltar no fim de cada período se ficar sem carro ou assinar cada opção. Nada aqui é
+        lançado no app — é só pra decidir.
       </p>
+
+      <details className="rounded-xl bg-black/5 dark:bg-white/5 px-3 py-2 mb-3 text-xs">
+        <summary className="font-semibold cursor-pointer">O que a simulação considera</summary>
+        <ul className="list-disc pl-4 mt-2 space-y-1 text-muted">
+          <li>Parte do que já está lançado no app em cada período (salário, Flash, parcelas, gastos fixos, reembolsos).</li>
+          <li>Nos meses futuros, desconta o resto dos tetos que ainda não foi gasto (ex: os lanches do mês).</li>
+          <li>
+            Salário de aniversário de {formatCurrency(Number(config.extras.birthdayAmount))} e 1/3 de férias de{' '}
+            {formatCurrency(Number(config.extras.vacationAmount))} entram nas duas opções (com ou sem carro).
+          </li>
+          {config.scenarios.map((s) => (
+            <li key={s.name}>
+              <b>{s.name}</b>: 1ª parcela de {formatCurrency(Number(s.firstPayment))} na assinatura (Sogra ajuda com{' '}
+              {formatCurrency(Number(s.sograNow))}, saque de {formatCurrency(Number(s.loanAmount))} em {s.loanCount}x de{' '}
+              {formatCurrency(Number(s.loanInstallment))}, Esposa devolve {formatCurrency(Number(s.esposaLater))} no mês seguinte). Depois
+              que o carro chega, sua parte é {formatCurrency(selfMonthly(s))}/mês (mensalidade − Sogra − Esposa + sua gasolina).
+            </li>
+          ))}
+          <li>Sobra de um mês não passa pro seguinte. Quando falta, entra um saque no cartão (opção recomendada) e o repasse dele sai no mês seguinte.</li>
+        </ul>
+      </details>
 
       {!data && (
         <button
@@ -258,7 +297,7 @@ export default function ProjectionCard() {
                         <td key={c.name} className="py-1.5 px-1 text-right">
                           <button
                             type="button"
-                            onClick={() => setDetail({ title: `${c.name} — ${formatMonthLabel(m)}`, row })}
+                            onClick={() => setDetail({ title: `${c.name} — ${formatMonthLabel(m)}`, row, isCurrent: i === 0 })}
                             className="font-medium"
                             style={{ color: colorFor(row.result) }}
                           >
@@ -274,8 +313,9 @@ export default function ProjectionCard() {
             </table>
           </div>
           <p className="text-xs text-muted mt-2">
-            Sua parte por mês com o carro:{' '}
-            {config.scenarios.map((s) => `${s.name} ${formatCurrency(selfMonthly(s))}`).join(' · ')}. Toque num valor pra ver a conta.
+            Cada valor é quanto <span style={{ color: STATUS.good }}>sobra</span> ou <span style={{ color: STATUS.critical }}>falta</span> no
+            fim daquele período (dia 11 ao dia 10). "saque 1x/2x" = vai precisar sacar no cartão pra fechar. Toque num valor pra ver a conta
+            completa.
           </p>
           <button
             type="button"
@@ -290,7 +330,7 @@ export default function ProjectionCard() {
       )}
 
       {editing && <ConfigModal config={config} onSave={save} onClose={() => setEditing(false)} />}
-      {detail && <RowDetail title={detail.title} row={detail.row} onClose={() => setDetail(null)} />}
+      {detail && <RowDetail title={detail.title} row={detail.row} isCurrent={detail.isCurrent} onClose={() => setDetail(null)} />}
     </Card>
   );
 }

@@ -13,7 +13,13 @@ export default function Planning() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-xl font-bold">Planejamento</h1>
+      <div>
+        <h1 className="text-xl font-bold">Planejamento</h1>
+        <p className="text-xs text-muted">
+          Aqui você planeja o mês: até quanto pode gastar em cada categoria (teto) e como os próximos meses ficam, com ou sem o carro.
+          Os períodos vão do dia 11 ao dia 10, igual às faturas.
+        </p>
+      </div>
       <PeriodPicker month={month} onChange={setMonth} />
       <BudgetCard month={month} categories={categories} />
       <ProjectionCard />

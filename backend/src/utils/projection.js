@@ -1,5 +1,5 @@
 const { periodLabelForDate, shiftMonthKey, addMonths } = require('./dates');
-const { round2 } = require('./aggregate');
+const { round2, sum } = require('./aggregate');
 const { getPeriodData, WITHDRAWAL_FEE_RATES } = require('./periodData');
 const { getCashOverview } = require('./cashFlow');
 const { getBudgetOverview } = require('./budget');
@@ -82,7 +82,7 @@ function recommendWithdrawal(amountNeeded, nextBalance) {
   };
 }
 
-function chain(keys, baseByKey, itemsByKey) {
+function chain(keys, baseByKey, itemsByKey, baseLinesByKey = new Map()) {
   const dues = new Map();
   return keys.map((key, idx) => {
     const items = itemsByKey(key);
@@ -99,7 +99,16 @@ function chain(keys, baseByKey, itemsByKey) {
         dues.set(k, round2((dues.get(k) || 0) + withdrawal.perInstallment));
       }
     }
-    return { month: key, base: baseByKey.get(key), items, delta, carriedWithdrawal: due, result, withdrawal };
+    return {
+      month: key,
+      base: baseByKey.get(key),
+      baseLines: baseLinesByKey.get(key) || [],
+      items,
+      delta,
+      carriedWithdrawal: due,
+      result,
+      withdrawal,
+    };
   });
 }
 
@@ -114,17 +123,49 @@ async function getBaseBalances(keys, todayKey) {
   if (baseCache && baseCache.key === cacheKey && Date.now() - baseCache.at < BASE_TTL_MS) return baseCache.map;
   const cash = await getCashOverview();
   const map = new Map([[todayKey, cash.result.finalWithOthers]]);
-  // Período futuro ainda não tem os gastos do dia a dia lançados (feira,
-  // lanches, ração…): desconta o que falta pra completar os tetos — o que
-  // já estiver lançado já está dentro do saldo do período.
-  const budgetGap = new Map();
+  // De onde vem o saldo base de cada período, pra tela mostrar a conta.
+  const baseLines = new Map([
+    [
+      todayKey,
+      [
+        { label: 'Dinheiro pronto agora (conta + Flash sacável)', amount: cash.result.readyNow },
+        { label: 'Separado pra pagar por fora', amount: -cash.separate.total },
+        { label: 'Ainda vai entrar (salário + o que os outros te devem)', amount: round2(cash.incoming.incomesTotal + cash.incoming.others.pending) },
+        { label: 'Ainda vai sair (sua parte das faturas + abatimentos)', amount: -cash.outgoing.total },
+      ].filter((l) => l.amount),
+    ],
+  ]);
+  // Período futuro ainda não tem os gastos do dia a dia lançados (lanches
+  // etc.): desconta o que falta pra completar cada teto — os fixos já
+  // lançados (feira, ração…) já estão dentro do saldo do período.
+  const budgetGaps = new Map();
   for (const key of keys.slice(1)) {
-    map.set(key, (await getPeriodData(key)).balance);
+    const d = await getPeriodData(key);
+    map.set(key, d.balance);
+    const own = d.expenses.filter((e) => e.person?.isSelf && !e.payrollDeducted);
+    const installments = round2(sum(own.filter((e) => e.installmentTotal > 1), 'amount'));
+    const fixed = round2(sum(own.filter((e) => e.recurringTemplateId && !(e.installmentTotal > 1)), 'amount'));
+    const others = round2(d.selfExpenses - installments - fixed);
+    baseLines.set(
+      key,
+      [
+        { label: 'Salário + Flash do período', amount: d.incomeRegular },
+        { label: 'Reembolsos dos outros (Pix/Flash deles, ex: Meu Tudo)', amount: d.incomeFromOthers },
+        { label: 'Parcelas do período', amount: -installments },
+        { label: 'Gastos fixos já lançados (feira, ração, assinaturas…)', amount: -fixed },
+        { label: 'Outros gastos já lançados', amount: -others },
+        { label: 'Abatimentos que você cobre', amount: -d.abatements },
+      ].filter((l) => l.amount),
+    );
     const budget = await getBudgetOverview(key);
-    const gap = budget.categories.filter((c) => c.limit !== null).reduce((s, c) => s + Math.max(c.limit - c.spent, 0), 0);
-    budgetGap.set(key, round2(gap));
+    budgetGaps.set(
+      key,
+      budget.categories
+        .filter((c) => c.limit !== null && c.limit - c.spent > 0.005)
+        .map((c) => ({ name: c.name, gap: round2(c.limit - c.spent) })),
+    );
   }
-  baseCache = { key: cacheKey, at: Date.now(), map, budgetGap };
+  baseCache = { key: cacheKey, at: Date.now(), map, budgetGaps, baseLines };
   return map;
 }
 
@@ -136,18 +177,20 @@ async function getProjection({ months = 8, scenarios = [], extras } = {}) {
 
   const baseByKey = await getBaseBalances(keys, todayKey);
   const common = buildCommonItems(extras);
-  for (const [key, gap] of baseCache.budgetGap) addItem(common, key, 'Gastos do dia a dia previstos (tetos)', -gap);
+  for (const [key, gaps] of baseCache.budgetGaps) {
+    for (const g of gaps) addItem(common, key, `Ainda vai gastar em ${g.name} (resto do teto)`, -g.gap);
+  }
   const commonFor = (key) => [...(common.get(key) || [])];
 
   return {
     months: keys,
     calculatedAt: new Date(baseCache.at),
-    baseline: chain(keys, baseByKey, commonFor),
+    baseline: chain(keys, baseByKey, commonFor, baseCache.baseLines),
     scenarios: scenarios.slice(0, 4).map((s, i) => {
       const items = buildScenarioItems(s);
       return {
         name: String(s.name || `Cenário ${i + 1}`),
-        rows: chain(keys, baseByKey, (key) => [...commonFor(key), ...(items.get(key) || [])]),
+        rows: chain(keys, baseByKey, (key) => [...commonFor(key), ...(items.get(key) || [])], baseCache.baseLines),
       };
     }),
   };
