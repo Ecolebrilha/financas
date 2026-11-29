@@ -122,6 +122,10 @@ async function getPeriodData(monthParam) {
   const incomeFromOthers = round2(sum(otherPeopleExpenses, 'amount'));
   const owedByPerson = groupSumByEntity(otherPeopleExpenses, (e) => e.person, (e) => e.amount);
   const income = round2(incomeRegular + incomeFromOthers);
+  // Abatimento é a outra pessoa te pagando MENOS na fatura (ex: parcela de
+  // um empréstimo que você pegou com ela) — a fatura do dia 10 continua
+  // cheia, então quem cobre essa diferença é você: entra como dívida sua.
+  const abatements = round2(sum(payments, 'amount'));
 
   return {
     start,
@@ -139,7 +143,8 @@ async function getPeriodData(monthParam) {
     incomeFromOthers,
     owedByPerson,
     income,
-    balance: round2(income - selfExpenses),
+    abatements,
+    balance: round2(income - selfExpenses - abatements),
   };
 }
 

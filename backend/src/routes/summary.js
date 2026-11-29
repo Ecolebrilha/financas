@@ -86,8 +86,8 @@ router.get('/', async (req, res) => {
   // o que já foi pago na hora já saiu do bolso, o saldo em conta entra no
   // lugar do salário já recebido), pra Painel e Caixa nunca discordarem.
   // O detalhe continua listando tudo, com a diferença em "cashAdjustment".
-  const periodExpenses = excludesPaid ? data.selfExpensesCard : data.selfExpenses;
-  const accrualBalance = excludesPaid ? round2(data.income - data.selfExpensesCard) : data.balance;
+  const periodExpenses = round2((excludesPaid ? data.selfExpensesCard : data.selfExpenses) + data.abatements);
+  const accrualBalance = excludesPaid ? round2(data.income - periodExpenses) : data.balance;
   const periodBalance = excludesPaid ? cash.result.finalWithOthers : data.balance;
   const cashAdjustment = excludesPaid ? round2(periodBalance - accrualBalance) : 0;
   const projectedBalance = round2(carryOver + data.balance);
@@ -112,6 +112,7 @@ router.get('/', async (req, res) => {
       incomeFromOthers: data.incomeFromOthers,
       balance: periodBalance,
       paidExcluded: excludesPaid,
+      abatements: data.abatements,
       cashAdjustment,
       isFuture,
       projectedBalance: isFuture ? projectedBalance : periodBalance,

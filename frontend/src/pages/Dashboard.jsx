@@ -163,6 +163,8 @@ export default function Dashboard() {
               isFuture={summary.totals.isFuture}
               paidExcluded={summary.totals.paidExcluded}
               cashAdjustment={summary.totals.cashAdjustment}
+              abatements={summary.totals.abatements}
+              paymentsList={summary.payments}
               projectedBalance={summary.totals.projectedBalance}
               carryOver={summary.totals.carryOver}
               incomesList={summary.incomesForBalance}

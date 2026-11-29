@@ -114,7 +114,18 @@ async function getCashOverview() {
   const otherItems = data.expenses
     .filter((e) => e.person?.isSelf && !IMMEDIATE_TYPES.includes(e.paymentMethod?.type) && !creditIds.has(e.paymentMethodId))
     .map(toItem);
-  const outgoingTotal = round2(data.selfExpensesCard);
+  // Abatimentos do período: a pessoa paga menos na fatura, você cobre.
+  const abatementItems = data.payments
+    .slice()
+    .sort((a, b) => new Date(a.date) - new Date(b.date))
+    .map((pay) => ({
+      id: pay.id,
+      description: pay.notes ? `Abatimento — ${pay.notes}` : 'Abatimento',
+      amount: pay.amount,
+      date: pay.date,
+      paymentMethod: pay.person?.name ?? null,
+    }));
+  const outgoingTotal = round2(data.selfExpensesCard + data.abatements);
 
   const readyNow = round2(accountBalance + flashNet);
   const freeAfterSeparating = round2(readyNow - separateTotal);
@@ -134,7 +145,7 @@ async function getCashOverview() {
       incomesTotal: upcomingIncomesTotal,
       others: { people, pending: othersPending, owed: round2(sum(people, 'owed')) },
     },
-    outgoing: { cards, other: cardsOther, otherItems, total: outgoingTotal },
+    outgoing: { cards, other: cardsOther, otherItems, abatements: { items: abatementItems, total: data.abatements }, total: outgoingTotal },
     result: { readyNow, freeAfterSeparating, finalWithOthers, finalWithoutOthers },
     withdrawal,
   };

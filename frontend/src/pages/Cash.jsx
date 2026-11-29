@@ -253,6 +253,14 @@ export default function Cash() {
       sections: incoming.others.people.filter((p) => p.items.length).map(personSection),
       total: formatCurrency(incoming.others.pending),
     });
+  const abatementsRows = itemRows(outgoing.abatements.items);
+  const openAbatements = () =>
+    setDetail({
+      title: 'Abatimentos dos outros',
+      note: 'A pessoa paga menos na fatura (ex: parcela de empréstimo seu com ela) — a fatura vem cheia, então essa diferença sai do seu bolso.',
+      sections: [{ rows: abatementsRows }],
+      total: formatCurrency(outgoing.abatements.total),
+    });
   const openAllCards = () =>
     setDetail({
       title: 'Sai nos cartões',
@@ -261,6 +269,9 @@ export default function Cash() {
         ...outgoing.cards.filter((c) => c.items.length).map(cardSection),
         ...(outgoing.otherItems.length
           ? [{ title: 'Sem cartão definido', total: formatCurrency(outgoing.other), rows: itemRows(outgoing.otherItems) }]
+          : []),
+        ...(abatementsRows.length
+          ? [{ title: 'Abatimentos dos outros', total: formatCurrency(outgoing.abatements.total), rows: abatementsRows }]
           : []),
       ],
       total: formatCurrency(outgoing.total),
@@ -445,6 +456,15 @@ export default function Cash() {
         ))}
         {outgoing.other > 0 && (
           <Line label="Sem cartão definido" hint="gastos seus sem fatura de cartão" value={`− ${formatCurrency(outgoing.other)}`} color={STATUS.critical} onClick={openOtherOutgoing} />
+        )}
+        {outgoing.abatements.total > 0 && (
+          <Line
+            label="Abatimentos dos outros"
+            hint="eles pagam menos na fatura, você cobre a diferença"
+            value={`− ${formatCurrency(outgoing.abatements.total)}`}
+            color={STATUS.critical}
+            onClick={openAbatements}
+          />
         )}
         <div className="border-t border-black/5 dark:border-white/10 mt-1 pt-1">
           <Line label="Total que vai sair" value={`− ${formatCurrency(outgoing.total)}`} color={STATUS.critical} bold onClick={openAllCards} />

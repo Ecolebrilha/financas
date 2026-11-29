@@ -52,7 +52,7 @@ function SubList({ label, items, renderExtra }) {
         {items.map((item) => (
           <li key={item.id} className="py-1.5 flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-sm truncate">{item.description || 'Abatimento'}</p>
+              <p className="text-sm truncate">{item.description || (item.notes ? `Abatimento — ${item.notes}` : 'Abatimento')}</p>
               <p className="text-xs text-muted truncate">
                 {formatDate(item.date)}
                 {renderExtra ? ` · ${renderExtra(item)}` : ''}
@@ -74,7 +74,7 @@ function SubList({ label, items, renderExtra }) {
 // um abatimento já recebido não soma de novo, só abate o "pendente" em
 // Gasto por pessoa) e o que são os SEUS gastos (o que já saiu do bolso
 // vs. a dívida de cartão que ainda vai vencer).
-export default function BalanceDetailModal({ onClose, incomes, expenses, owedByPerson, totals }) {
+export default function BalanceDetailModal({ onClose, incomes, expenses, owedByPerson, payments = [], totals }) {
   const selfExpenses = expenses.filter((e) => e.person?.isSelf);
   const immediate = selfExpenses.filter((e) => IMMEDIATE_TYPES.includes(e.paymentMethod?.type));
   const card = selfExpenses.filter((e) => !IMMEDIATE_TYPES.includes(e.paymentMethod?.type));
@@ -102,6 +102,11 @@ export default function BalanceDetailModal({ onClose, incomes, expenses, owedByP
           renderExtra={(e) =>
             e.installmentTotal ? `${e.paymentMethod?.name} · parcela ${e.installmentNumber}/${e.installmentTotal}` : e.paymentMethod?.name
           }
+        />
+        <SubList
+          label={`Abatimentos dos outros (você cobre na fatura) — ${formatCurrency(totals.abatements || 0)}`}
+          items={payments}
+          renderExtra={(p) => p.person?.name}
         />
       </Section>
 
