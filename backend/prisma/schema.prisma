@@ -37,6 +37,7 @@ model Person {
   recurringExpenses RecurringExpense[]
   recurringIncomes  RecurringIncome[]
   payments          Payment[]
+  invoicePayments   InvoicePayment[]
 }
 
 model Category {
@@ -96,6 +97,7 @@ model PaymentMethod {
 
   expenses          Expense[]
   recurringExpenses RecurringExpense[]
+  invoicePayments   InvoicePayment[]
 }
 
 model RecurringExpense {
@@ -267,4 +269,25 @@ model Budget {
   notes        String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+}
+
+// Pagamento de uma fatura ao banco/loja (Contas do mês no Painel) — é
+// diferente de Payment (a pessoa te pagando) e de settledAt (compra
+// quitada com você): aqui é o dinheiro saindo pra quitar a fatura.
+// `personId` diz de quem era a parte paga (ex: você pagou só a sua parte
+// do Bradesco); vazio = paga dividido entre todos, na proporção de cada um.
+model InvoicePayment {
+  id              String        @id @default(cuid())
+  paymentMethodId String
+  paymentMethod   PaymentMethod @relation(fields: [paymentMethodId], references: [id])
+  // Período da fatura ("YYYY-MM", dia 11 a dia 10, igual ao Painel).
+  month           String
+  amount          Float
+  personId        String?
+  person          Person?       @relation(fields: [personId], references: [id])
+  date            DateTime      @default(now())
+  notes           String?
+  createdAt       DateTime      @default(now())
+
+  @@index([month])
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAppData } from '../context/AppDataContext';
@@ -12,13 +12,19 @@ import BarListChart from '../components/BarListChart';
 import CardDueList from '../components/CardDueList';
 import InstallmentsList from '../components/InstallmentsList';
 import CreditLimits from '../components/CreditLimits';
+import BillsCard from '../components/BillsCard';
 import Modal from '../components/Modal';
 import { RecurringForm } from '../components/RecurringManager';
 import { RecurringIncomeForm } from '../components/RecurringIncomeManager';
 import { IncomeForm } from '../components/IncomesManager';
 import ExpenseEditForm from '../components/ExpenseEditForm';
 import { IconEdit, IconPlus, IconTrash } from '../components/icons';
-import { currentPeriodLabel, formatCurrency, formatDate } from '../lib/format';
+import { currentPeriodLabel, formatCurrency, formatDate, shiftMonthKey } from '../lib/format';
+
+// Painéis já carregados (por período), pra trocar de mês mostrar na hora
+// o que já foi visto — e atualizar por trás. Qualquer alteração feita no
+// Painel limpa tudo (o saldo de um mês mexe nos seguintes).
+const summaryCache = new Map();
 
 export default function Dashboard() {
   const { paymentMethods, activePeople, reload: reloadAppData } = useAppData();
@@ -40,13 +46,44 @@ export default function Dashboard() {
   const [creatingRecurringExpense, setCreatingRecurringExpense] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  function load() {
+  const monthRef = useRef(month);
+  monthRef.current = month;
+  const [reloadKey, setReloadKey] = useState(0);
+
+  function fetchMonth(m) {
+    return api.summary.get(m).then((data) => {
+      summaryCache.set(m, data);
+      if (monthRef.current === m) setSummary(data);
+      return data;
+    });
+  }
+
+  // Pré-carrega o mês anterior e o seguinte, pra próxima troca ser instantânea.
+  function prefetchNeighbors(m) {
+    for (const k of [shiftMonthKey(m, 1), shiftMonthKey(m, -1)]) {
+      if (!summaryCache.has(k)) fetchMonth(k).catch(() => {});
+    }
+  }
+
+  function show(m) {
+    setSummary(summaryCache.get(m) || null);
+    setError(null);
     setLoading(true);
-    api.summary
-      .get(month)
-      .then(setSummary)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+    fetchMonth(m)
+      .then(() => prefetchNeighbors(m))
+      .catch((e) => {
+        if (monthRef.current === m) setError(e.message);
+      })
+      .finally(() => {
+        if (monthRef.current === m) setLoading(false);
+      });
+  }
+
+  // Depois de qualquer alteração: o cache de todos os meses fica velho.
+  function load() {
+    summaryCache.clear();
+    setReloadKey((k) => k + 1);
+    show(month);
     // paymentMethods (usado em "Limites de crédito") vem do AppDataContext,
     // carregado só uma vez quando o app abre — sem isso, o usedLimit
     // mostrado aqui fica desatualizado assim que você lança/edita um
@@ -56,7 +93,11 @@ export default function Dashboard() {
   }
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(load, [month]);
+  useEffect(() => show(month), [month]);
+  // Ao abrir o Painel, atualiza os limites dos cartões (podem ter mudado
+  // por lançamentos feitos em outras telas).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => reloadAppData(), []);
 
   const totalPending = summary
     ? summary.cardInvoices.reduce((s, c) => s + (c.totalPending || 0) + (c.priorPendingTotal || 0), 0)
@@ -174,6 +215,8 @@ export default function Dashboard() {
             />
             <CardWithdrawalAdvice data={summary.cardWithdrawal} />
           </Card>
+
+          <BillsCard month={month} reloadKey={reloadKey} />
 
           <Card
             title="Gasto por pessoa"

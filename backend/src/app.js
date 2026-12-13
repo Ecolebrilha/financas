@@ -14,10 +14,24 @@ const cashRouter = require('./routes/cash');
 const budgetsRouter = require('./routes/budgets');
 const requireAuth = require('./middleware/auth');
 const telegram = require('./telegram/bot');
+const { clearCache } = require('./utils/cache');
+const billsRouter = require('./routes/bills');
 
 const app = express();
 app.use(cors());
 app.use(express.json());
+
+// Toda gravação limpa o cache das contas do Painel (antes, pra nenhuma
+// leitura paralela reaproveitar dado velho, e depois que terminar, pra
+// não guardar o que foi lido no meio da gravação). A simulação da
+// projeção é POST mas só lê.
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.path !== '/api/summary/projection') {
+    clearCache();
+    res.on('finish', clearCache);
+  }
+  next();
+});
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 
@@ -38,6 +52,7 @@ app.use('/api/payments', paymentsRouter);
 app.use('/api/summary', summaryRouter);
 app.use('/api/cash', cashRouter);
 app.use('/api/budgets', budgetsRouter);
+app.use('/api/bills', billsRouter);
 
 app.use((req, res) => {
   res.status(404).json({ error: 'Rota não encontrada' });

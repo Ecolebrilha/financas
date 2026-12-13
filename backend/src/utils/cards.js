@@ -1,6 +1,7 @@
 const prisma = require('../db');
 const { dueDateForPeriodLabel, PRIMARY_CYCLE_DAY, periodLabelForDate, invoicePeriodForMonthParam } = require('./dates');
 const { round2 } = require('./aggregate');
+const { cached } = require('./cache');
 const { effectiveDate, periodLabelFor } = require('./billing');
 
 // Para cada cartão de crédito ativo (e também Pix/Flash, que não têm
@@ -16,7 +17,11 @@ const { effectiveDate, periodLabelFor } = require('./billing');
 // quanto ainda está pendente de faturas ANTERIORES a esse período — pra
 // não fazer uma dívida antiga sumir só porque você navegou pro mês
 // seguinte, mas também sem inflar o total do período atual com ela.
-async function getCardInvoices(monthParam) {
+function getCardInvoices(monthParam) {
+  return cached(`cards:${monthParam}:${periodLabelForDate(new Date())}`, () => computeCardInvoices(monthParam));
+}
+
+async function computeCardInvoices(monthParam) {
   const cards = await prisma.paymentMethod.findMany({
     where: { type: { in: ['CREDIT_CARD', 'PIX', 'VOUCHER'] }, active: true },
     orderBy: { sortOrder: 'asc' },
@@ -24,18 +29,25 @@ async function getCardInvoices(monthParam) {
   // Mesma troca de creditLimit fixo pelo dinâmico (ver getDynamicCreditLimits)
   // feita em GET /payment-methods — precisa de novo aqui porque esta
   // função busca os cartões direto do banco, sem passar por lá.
-  const dynamicLimits = await getDynamicCreditLimits(cards);
+  // Todos os lançamentos de todos os cartões numa consulta só (antes era
+  // uma por cartão, em sequência).
+  const [dynamicLimits, allExpenses] = await Promise.all([
+    getDynamicCreditLimits(cards),
+    prisma.expense.findMany({
+      where: { paymentMethodId: { in: cards.map((c) => c.id) } },
+      include: { person: true },
+      orderBy: { date: 'desc' },
+    }),
+  ]);
+  const expensesByCard = new Map(cards.map((c) => [c.id, []]));
+  for (const e of allExpenses) expensesByCard.get(e.paymentMethodId)?.push(e);
 
   const results = [];
   for (const card of cards) {
     const dueDay = card.dueDay || PRIMARY_CYCLE_DAY;
     const isCredit = card.type === 'CREDIT_CARD';
 
-    const expenses = await prisma.expense.findMany({
-      where: { paymentMethodId: card.id },
-      include: { person: true },
-      orderBy: { date: 'desc' },
-    });
+    const expenses = expensesByCard.get(card.id);
 
     const matching = [];
     let priorPendingTotal = 0;

@@ -51,17 +51,29 @@ router.get('/', async (req, res) => {
   // da que está em aberto.
   const todayKey = periodLabelForDate(new Date());
   const monthParam = req.query.month || todayKey;
-  const data = await getPeriodData(monthParam);
-
   const isFuture = monthParam > todayKey;
+  const excludesPaid = monthParam === todayKey;
+
+  // Tudo que não depende de outra coisa sai em paralelo — inclusive os
+  // períodos entre hoje e o mês pedido (usados no repasse do saque) e o
+  // seguinte (usado na sugestão de saque), que ficam no cache.
+  const between = [];
+  if (isFuture) {
+    for (let k = shiftMonthKey(todayKey, 1); k <= shiftMonthKey(monthParam, 1); k = shiftMonthKey(k, 1)) between.push(k);
+  }
+  const [data, cash, openInstallments, cardInvoices] = await Promise.all([
+    getPeriodData(monthParam),
+    isFuture || excludesPaid ? getCashOverview() : null,
+    getOpenInstallmentGroups(),
+    getCardInvoices(monthParam),
+    ...between.map((k) => getPeriodData(k)),
+  ]);
 
   // Pra período futuro, o que passa de um mês pro outro não é o saldo por
   // competência: a dívida do mês anterior você sempre paga, então só pesa
   // no mês seguinte o repasse do saque no limite do cartão (opção
   // recomendada) que cobriu a falta. O ponto de partida é a falta REAL da
   // tela Caixa (dinheiro em conta + Flash), não o saldo por competência.
-  const excludesPaid = monthParam === todayKey;
-  const cash = isFuture || excludesPaid ? await getCashOverview() : null;
   let carryOver = 0;
   if (isFuture) {
     const dues = new Map();
@@ -104,7 +116,6 @@ router.get('/', async (req, res) => {
   // do cartão (ver buildWithdrawalAdvice).
   const cardWithdrawal = excludesPaid ? cash.withdrawal : headlineBalance < 0 ? await buildWithdrawalAdvice(round2(Math.abs(headlineBalance)), monthParam) : null;
 
-  const [openInstallments, cardInvoices] = await Promise.all([getOpenInstallmentGroups(), getCardInvoices(monthParam)]);
 
   res.json({
     month: monthParam,

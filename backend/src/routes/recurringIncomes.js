@@ -110,7 +110,7 @@ router.post('/materialize', async (req, res) => {
   if (!month) return res.status(400).json({ error: 'month é obrigatório (YYYY-MM)' });
   const [y, m] = month.split('-').map(Number);
   const created = await materializeRecurringIncomeForMonth(y, m - 1);
-  res.json({ created: created.length });
+  res.json({ created });
 });
 
 module.exports = router;

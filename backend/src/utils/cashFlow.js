@@ -3,6 +3,7 @@ const { periodLabelForDate } = require('./dates');
 const { round2, sum } = require('./aggregate');
 const { getCardInvoices } = require('./cards');
 const { getPeriodData, buildWithdrawalAdvice } = require('./periodData');
+const { cached } = require('./cache');
 
 // Só Pix/Débito faz sentido "ainda não paguei" — cartão já vira fatura (e
 // entra em "vai sair") e Flash já saiu do saldo dele na hora.
@@ -27,7 +28,11 @@ function toItem(e) {
 // Flash sacável), quanto precisa ficar separado pra pagar por fora, o que
 // ainda vai entrar e o que ainda vai sair até o fim do período, e no fim
 // quanto sobra ou falta (com a sugestão de saque quando falta).
-async function getCashOverview() {
+function getCashOverview() {
+  return cached(`cash:${periodLabelForDate(new Date())}`, computeCashOverview);
+}
+
+async function computeCashOverview() {
   const now = new Date();
   const todayKey = periodLabelForDate(now);
 

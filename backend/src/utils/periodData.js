@@ -5,6 +5,7 @@ const { materializeRecurringForMonth } = require('./recurring');
 const { materializeRecurringIncomeForMonth } = require('./recurringIncome');
 const { getUsedCreditLimits, getDynamicCreditLimits } = require('./cards');
 const { matchesInvoicePeriod } = require('./billing');
+const { cached } = require('./cache');
 
 // Taxa do saque do limite via Mercado Pago (1x ou 2x) — usada tanto na
 // sugestão de saque quanto pra calcular quanto uma receita vinculada a
@@ -14,7 +15,11 @@ const WITHDRAWAL_FEE_RATES = { 1: 0.0357, 2: 0.0779 };
 // Busca (e materializa recorrentes de) um período de fatura, retornando
 // tudo que o Painel precisa pra aquele período especificamente — sem a
 // parte de projeção/carry-over, que é responsabilidade de quem chama.
-async function getPeriodData(monthParam) {
+function getPeriodData(monthParam) {
+  return cached(`period:${monthParam}:${periodLabelForDate(new Date())}`, () => computePeriodData(monthParam));
+}
+
+async function computePeriodData(monthParam) {
   const { year, monthIndex, start, end } = invoicePeriodForMonthParam(monthParam);
   const previousMonth = addMonths(new Date(Date.UTC(year, monthIndex, 1)), -1);
 
