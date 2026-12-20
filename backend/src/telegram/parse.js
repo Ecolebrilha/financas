@@ -29,6 +29,7 @@ const METHOD_ALIASES = [
   { words: ['flash', 'va', 'vr'], match: 'flash', drop: true },
   { words: ['bradesco', 'brad'], match: 'bradesco', drop: true },
   { words: ['nubank', 'nu', 'roxinho'], match: 'nubank', drop: true },
+  { words: ['koin'], match: 'koin', drop: true },
   { words: ['americanas'], match: 'americanas', drop: false },
   { words: ['riachuelo', 'riachu'], match: 'riachuelo', drop: false },
   { words: ['renner'], match: 'renner', drop: false },

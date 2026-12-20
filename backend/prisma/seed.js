@@ -30,6 +30,7 @@ const PAYMENT_METHODS = [
   { name: 'Cartão Le Biscuit', type: 'CREDIT_CARD', dueDay: 10 },
   { name: 'Cartão Americanas', type: 'CREDIT_CARD', dueDay: 10 },
   { name: 'Cartão Nubank', type: 'CREDIT_CARD', dueDay: 10 },
+  { name: 'Cartão iFood Koin', type: 'CREDIT_CARD', dueDay: 10 },
   { name: 'Flash (VA/VR)', type: 'VOUCHER', dueDay: null },
   { name: 'Cartão do Tio (externo)', type: 'CREDIT_CARD', dueDay: 2 },
 ];

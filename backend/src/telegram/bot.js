@@ -194,7 +194,7 @@ async function handleCommand(chatId, text) {
     const { methods } = await loadLists();
     return tg('sendMessage', {
       chat_id: chatId,
-      text: `Formas de pagamento:\n${methods.map((m) => `• ${m.name}`).join('\n')}\n\nApelidos: pix, flash/va/vr, bradesco, nubank/nu, americanas, riachuelo, renner, c&a/cea, biscuit, atacarejo, studio, tio. Sem nenhum, vai como Pix.`,
+      text: `Formas de pagamento:\n${methods.map((m) => `• ${m.name}`).join('\n')}\n\nApelidos: pix, flash/va/vr, bradesco, nubank/nu, koin, americanas, riachuelo, renner, c&a/cea, biscuit, atacarejo, studio, tio. Sem nenhum, vai como Pix.`,
     });
   }
   return tg('sendMessage', { chat_id: chatId, text: 'Comando desconhecido. Mande /ajuda.' });
