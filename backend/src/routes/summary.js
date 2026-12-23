@@ -142,6 +142,7 @@ router.get('/', async (req, res) => {
             receivedIncomesTotal: cash.reconciliation.receivedIncomesTotal,
             accountBalance: cash.account.balance,
             accountUpdatedAt: cash.account.updatedAt,
+            flashCarry: cash.reconciliation.flashCarry,
             separateItems: cash.separate.items,
             separateTotal: cash.separate.total,
           }
