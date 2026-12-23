@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api/client';
 import { useAppData } from '../../context/AppDataContext';
 import { useToast } from '../../context/ToastContext';
 import PersonPicker from '../PersonPicker';
 import PaymentForm from '../PaymentForm';
-import { formatCurrency } from '../../lib/format';
+import { currentPeriodLabel, formatCurrency, formatMonthLabel } from '../../lib/format';
 import { pendingByPersonFrom } from '../../lib/pending';
 
 // Atalho pro abatimento (alguém te mandou dinheiro), que antes só dava pra
@@ -14,20 +14,28 @@ export default function PaymentQuickForm() {
   const showToast = useToast();
   const others = activePeople.filter((p) => !p.isSelf);
   const [personId, setPersonId] = useState('');
+  // Fatura que está sendo paga: a atual, ou uma atrasada escolhida no form.
+  const [month, setMonth] = useState(currentPeriodLabel);
   const [summary, setSummary] = useState(null);
+  const monthRef = useRef(month);
+  monthRef.current = month;
   const [saving, setSaving] = useState(false);
   const [formKey, setFormKey] = useState(0);
 
   function load() {
     api.summary
-      .get()
-      .then(setSummary)
+      .get(month)
+      .then((s) => s.month === monthRef.current && setSummary(s))
       .catch((e) => showToast(e.message, 'error'));
   }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(load, []);
+  useEffect(() => {
+    setSummary(null);
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [month]);
 
   const owed = summary ? pendingByPersonFrom(summary).get(personId) ?? 0 : null;
+  const monthName = formatMonthLabel(month).toLowerCase();
   const person = others.find((p) => p.id === personId);
 
   async function undo(payment) {
@@ -44,7 +52,7 @@ export default function PaymentQuickForm() {
     setSaving(true);
     try {
       const payment = await api.payments.create({ personId, ...data });
-      showToast(`${person.name} te pagou ${formatCurrency(payment.amount)}`, 'success', {
+      showToast(`${person.name} te pagou ${formatCurrency(payment.amount)} da fatura de ${monthName}`, 'success', {
         label: 'Desfazer',
         onClick: () => undo(payment),
       });
@@ -67,12 +75,20 @@ export default function PaymentQuickForm() {
             {owed === null
               ? 'Calculando quanto falta…'
               : owed > 0
-                ? `${person.name} te deve ${formatCurrency(owed)} neste período.`
+                ? `${person.name} te deve ${formatCurrency(owed)} na fatura de ${monthName}.`
                 : owed < 0
-                  ? `${person.name} está com crédito de ${formatCurrency(-owed)} neste período.`
-                  : `${person.name} não te deve nada neste período.`}
+                  ? `${person.name} está com crédito de ${formatCurrency(-owed)} na fatura de ${monthName}.`
+                  : `${person.name} não te deve nada na fatura de ${monthName}.`}
           </p>
-          <PaymentForm key={`${personId}-${formKey}`} owed={owed} onSubmit={handleSubmit} saving={saving} submitLabel="Registrar pagamento" />
+          <PaymentForm
+            key={`${personId}-${formKey}`}
+            month={month}
+            onMonthChange={setMonth}
+            owed={owed}
+            onSubmit={handleSubmit}
+            saving={saving}
+            submitLabel="Registrar pagamento"
+          />
         </>
       )}
     </div>

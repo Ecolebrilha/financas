@@ -39,7 +39,8 @@ async function computePeriodData(monthParam) {
       orderBy: { date: 'desc' },
     }),
     prisma.payment.findMany({
-      where: { date: { gte: start, lt: end } },
+      // Vale a fatura escolhida no abatimento; sem ela, decide pela data.
+      where: { OR: [{ month: monthParam }, { month: null, date: { gte: start, lt: end } }] },
       include: { person: true },
       orderBy: { date: 'desc' },
     }),

@@ -101,15 +101,13 @@ export function currentMonthKey() {
 // aparelho — mesma regra do backend, que usa o horário do Brasil), pra abrir o Painel
 // sempre na fatura que está em aberto, não na que já fechou.
 export function currentPeriodLabel(cutoffDay = 10) {
-  const d = new Date();
-  const year = d.getFullYear();
-  const monthIndex = d.getMonth();
-  const day = d.getDate();
-  if (day <= cutoffDay) {
-    return `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
-  }
-  const next = new Date(Date.UTC(year, monthIndex + 1, 1));
-  return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}`;
+  return periodLabelForDate(todayInput(), cutoffDay);
+}
+
+// Período de fatura em que uma data ("YYYY-MM-DD") cai naturalmente.
+export function periodLabelForDate(dateInput, cutoffDay = 10) {
+  const monthKey = dateInput.slice(0, 7);
+  return Number(dateInput.slice(8, 10)) <= cutoffDay ? monthKey : shiftMonthKey(monthKey, 1);
 }
 
 // "2026-07-11T00:00:00.000Z", "2026-08-10T23:59:59.999Z" -> "11 jul – 10 ago de 2026"

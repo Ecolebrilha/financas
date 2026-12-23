@@ -230,7 +230,7 @@ export default function Dashboard() {
             data={summary.byPerson}
             expenses={summary.expenses}
             payments={summary.payments}
-            period={summary.period}
+            month={month}
             onChanged={load}
           />
         </Card>
