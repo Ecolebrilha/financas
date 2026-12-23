@@ -177,8 +177,15 @@ export default function Cash() {
       .catch((e) => setError(e.message));
   }
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(load, []);
+  // Atualiza também ao voltar pro app, pra pegar o que foi lançado por fora
+  // (Telegram, outro aparelho) sem precisar recarregar.
+  useEffect(() => {
+    load();
+    const onVisible = () => document.visibilityState === 'visible' && load();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function openBalance() {
     setBalanceInput(String(data.account.balance));
@@ -219,10 +226,16 @@ export default function Cash() {
     }
   }
 
+  const incomeHint = (i) =>
+    i.flash
+      ? `${formatCurrency(i.flash.deposit)} em ${formatDateShort(i.date)}${
+          i.flash.committed > 0 ? `, menos ${formatCurrency(i.flash.committed)} já comprometidos` : ''
+        } e a taxa de saque`
+      : `cai em ${formatDate(i.date)}`;
   const incomesRows = incoming.incomes.map((i) => ({
     key: i.id,
     label: i.description,
-    hint: `cai em ${formatDate(i.date)}`,
+    hint: incomeHint(i),
     value: formatCurrency(i.amount),
   }));
   const personSection = (p) => ({ title: `${p.icon || '👤'} ${p.name}`, total: formatCurrency(p.owed), rows: itemRows(p.items) });
@@ -289,13 +302,16 @@ export default function Cash() {
   const openFlash = (c) =>
     setDetail({
       title: `${c.cardName} pra sacar`,
-      note: 'O Flash só vira dinheiro sacando pelo Mercado Pago, que cobra uma taxa.',
+      note: `Calculado sozinho pelos gastos que você lança no Flash.${
+        c.arriving.date ? ` O próximo depósito, de ${formatCurrency(c.arriving.deposit)}, cai em ${formatDate(c.arriving.date)} e está em "Vai entrar".` : ''
+      } Pra virar dinheiro, tem a taxa de saque do Mercado Pago.`,
       sections: [
         {
           rows: [
-            { key: 'l', label: 'Saldo depositado no mês', value: formatCurrency(c.limit) },
-            { key: 'u', label: 'Já gasto no Flash', value: `− ${formatCurrency(c.used)}` },
-            { key: 'a', label: 'Saldo disponível', value: formatCurrency(c.available) },
+            { key: 'l', label: c.baseIsLeftover ? 'Sobra do período anterior' : 'Depositado neste período', value: formatCurrency(c.base) },
+            { key: 'u', label: 'Gasto desde o dia 11', value: `− ${formatCurrency(c.spent)}` },
+            ...(c.scheduled > 0 ? [{ key: 's', label: 'Já lançado pros próximos dias', value: `− ${formatCurrency(c.scheduled)}` }] : []),
+            { key: 'a', label: 'No cartão agora', value: formatCurrency(c.available) },
             {
               key: 'f',
               label: `Taxa de saque 1x (${(c.feeRate * 100).toFixed(2).replace('.', ',')}%)`,
@@ -360,7 +376,13 @@ export default function Cash() {
           <Line
             key={c.cardId}
             label={`${c.cardName} pra sacar`}
-            hint={`saldo de ${formatCurrency(c.available)} menos taxa de ${(c.feeRate * 100).toFixed(2).replace('.', ',')}% (saque em 1x)`}
+            hint={
+              c.available > 0
+                ? `${formatCurrency(c.available)} no cartão, menos a taxa de saque`
+                : c.arriving.date
+                  ? `sem saldo até o depósito de ${formatDateShort(c.arriving.date)}`
+                  : 'sem saldo no cartão'
+            }
             value={formatCurrency(c.netWithdrawable)}
             onClick={() => openFlash(c)}
           />
@@ -421,7 +443,7 @@ export default function Cash() {
           <p className="text-sm text-muted py-1">Nenhuma receita sua pendente até o fim do período.</p>
         ) : (
           incoming.incomes.map((i) => (
-            <Line key={i.id} label={i.description} hint={`cai em ${formatDate(i.date)}`} value={`+ ${formatCurrency(i.amount)}`} color={STATUS.good} onClick={openIncomes} />
+            <Line key={i.id} label={i.description} hint={incomeHint(i)} value={`+ ${formatCurrency(i.amount)}`} color={STATUS.good} onClick={openIncomes} />
           ))
         )}
 

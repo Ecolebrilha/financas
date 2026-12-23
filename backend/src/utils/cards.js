@@ -34,7 +34,7 @@ async function computeCardInvoices(monthParam) {
   // Todos os lançamentos de todos os cartões numa consulta só (antes era
   // uma por cartão, em sequência).
   const [dynamicLimits, allExpenses] = await Promise.all([
-    getDynamicCreditLimits(cards),
+    getDynamicCreditLimits(cards, monthParam),
     prisma.expense.findMany({
       // valor zero = gasto fixo pulado no mês (ver DELETE /expenses/:id)
       where: { paymentMethodId: { in: cards.map((c) => c.id) }, amount: { not: 0 } },
@@ -250,15 +250,14 @@ async function getUsedLimitDetail(cardId) {
 // Pra cartões com creditLimitIncomeType preenchido (ex: Flash/VA-VR
 // ligado à receita fixa "Benefício"), o limite efetivo não é o
 // creditLimit fixo cadastrado — é quanto essa receita realmente
-// depositou no período atual (pode variar mês a mês, ex: sobra do mês
-// anterior somada). Devolve só os cartões que têm essa ligação; quem não
+// depositou no período pedido (o atual, por padrão; pode variar mês a mês,
+// ex: sobra do mês anterior somada). Devolve só os cartões que têm essa ligação; quem não
 // tem fica de fora do Map (o chamador usa o creditLimit fixo como
 // fallback).
-async function getDynamicCreditLimits(cards) {
+async function getDynamicCreditLimits(cards, monthParam = periodLabelForDate(localNow())) {
   const linked = cards.filter((c) => c.creditLimitIncomeType);
   if (linked.length === 0) return new Map();
-  const today = periodLabelForDate(localNow());
-  const { start, end } = invoicePeriodForMonthParam(today);
+  const { start, end } = invoicePeriodForMonthParam(monthParam);
   const types = [...new Set(linked.map((c) => c.creditLimitIncomeType))];
   const incomes = await prisma.income.findMany({ where: { type: { in: types }, date: { gte: start, lt: end } } });
 

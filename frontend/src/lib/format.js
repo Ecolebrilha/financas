@@ -30,6 +30,11 @@ export function formatDate(isoOrDate) {
   return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' }).format(date);
 }
 
+// 5 -> "5 dias depois do vencimento"
+export function lateText(days) {
+  return `${days} ${days === 1 ? 'dia' : 'dias'} depois do vencimento`;
+}
+
 export function formatDateShort(isoOrDate) {
   const date = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
   return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'UTC' }).format(date);

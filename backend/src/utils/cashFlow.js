@@ -1,5 +1,6 @@
 const prisma = require('../db');
-const { periodLabelForDate, localNow } = require('./dates');
+const { periodLabelForDate, shiftMonthKey, localNow } = require('./dates');
+const { getFlashBalance } = require('./flashBalance');
 const { round2, sum } = require('./aggregate');
 const { getCardInvoices } = require('./cards');
 const { getPeriodData, buildWithdrawalAdvice } = require('./periodData');
@@ -51,7 +52,10 @@ async function computeCashOverview() {
 
   // Saldo sacável do Flash (e de qualquer cartão ligado a uma receita
   // fixa): já é líquido da taxa de saque em 1x — ver getPeriodData.
-  const flashCards = data.linkedCardDetails;
+  // Aqui só conta o que está no cartão agora; o depósito que ainda não caiu
+  // vai em "vai entrar" (ver getFlashBalance).
+  const previous = data.linkedCardDetails.length > 0 ? await getPeriodData(shiftMonthKey(todayKey, -1)) : null;
+  const flashCards = data.linkedCardDetails.map((detail) => getFlashBalance(detail, data, previous, now));
   const flashNet = round2(sum(flashCards, 'netWithdrawable'));
 
   const separateItems = unpaidRows.map((e) => ({
@@ -65,7 +69,7 @@ async function computeCashOverview() {
 
   // Só entra o que AINDA vai cair (data depois de agora) — o que já caiu
   // está dentro do saldo em conta que você informou. Receita ligada a
-  // cartão (Flash) fica de fora porque já entra como saldo sacável acima.
+  // cartão (Flash) entra pelo que vai sobrar dela, já sem a taxa de saque.
   const linkedTypes = new Set(flashCards.map((c) => c.incomeType));
   const upcomingIncomes = data.incomes
     .filter((i) => new Date(i.date) > now && !linkedTypes.has(i.type))
@@ -76,6 +80,18 @@ async function computeCashOverview() {
       amount: i.amount,
       person: i.person ? { id: i.person.id, name: i.person.name } : null,
     }))
+    .concat(
+      flashCards
+        .filter((c) => c.arriving.date)
+        .map((c) => ({
+          id: `flash-${c.cardId}`,
+          description: c.cardName,
+          date: c.arriving.date,
+          amount: c.arriving.netWithdrawable,
+          person: null,
+          flash: { deposit: c.arriving.deposit, committed: c.arriving.committed, available: c.arriving.available, feeRate: c.feeRate },
+        })),
+    )
     .sort((a, b) => new Date(a.date) - new Date(b.date));
   const upcomingIncomesTotal = round2(sum(upcomingIncomes, 'amount'));
   // Receitas do período que JÁ caíram — o Painel conta elas como receita,
@@ -143,6 +159,10 @@ async function computeCashOverview() {
     }));
   const outgoingTotal = round2(data.selfExpensesCard + data.abatements);
 
+  // O Painel conta o Flash como depósito menos gasto do período; a sobra do
+  // período anterior ainda no cartão é a diferença entre as duas contas.
+  const flashCarry = round2(sum(flashCards, 'netWithdrawable') + sum(flashCards.map((c) => c.arriving), 'netWithdrawable') - sum(data.linkedCardDetails, 'netWithdrawable'));
+
   const readyNow = round2(accountBalance + flashNet);
   const freeAfterSeparating = round2(readyNow - separateTotal);
   const finalWithOthers = round2(freeAfterSeparating + upcomingIncomesTotal + othersPending - outgoingTotal);
@@ -163,7 +183,7 @@ async function computeCashOverview() {
     },
     outgoing: { cards, other: cardsOther, otherItems, abatements: { items: abatementItems, total: data.abatements }, total: outgoingTotal },
     result: { readyNow, freeAfterSeparating, finalWithOthers, finalWithoutOthers },
-    reconciliation: { receivedIncomes, receivedIncomesTotal },
+    reconciliation: { receivedIncomes, receivedIncomesTotal, flashCarry },
     withdrawal,
   };
 }

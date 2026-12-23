@@ -135,8 +135,15 @@ export default function BalanceDetailModal({ onClose, incomes, expenses, owedByP
           </div>
           <SubList label={`Separado pra pagar por fora (sai) — − ${formatCurrency(adj.separateTotal)}`} items={adj.separateItems} />
           {adj.separateItems.length === 0 && <p className="text-xs text-muted">Separado pra pagar por fora: nada (R$ 0,00)</p>}
+          {adj.flashCarry > 0 && (
+            <div className="py-1.5 flex items-center justify-between gap-3">
+              <p className="text-sm">Sobra do Flash do período anterior (entra)</p>
+              <span className="text-sm font-medium tabular-nums shrink-0">+ {formatCurrency(adj.flashCarry)}</span>
+            </div>
+          )}
           <p className="text-xs text-muted mt-1">
-            {formatCurrency(adj.accountBalance)} − {formatCurrency(adj.receivedIncomesTotal)} − {formatCurrency(adj.separateTotal)} ={' '}
+            {formatCurrency(adj.accountBalance)} − {formatCurrency(adj.receivedIncomesTotal)} − {formatCurrency(adj.separateTotal)}
+            {adj.flashCarry > 0 && ` + ${formatCurrency(adj.flashCarry)}`} ={' '}
             {formatCurrency(totals.cashAdjustment)}
           </p>
         </Section>
