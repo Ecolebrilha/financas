@@ -35,6 +35,21 @@ function allocate(shares, payments) {
   return paid;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const dayOf = (date) => Math.floor(new Date(date).getTime() / DAY_MS);
+
+// Quando a fatura terminou de ser paga (o pagamento que completou o total) e
+// quantos dias isso foi depois do vencimento. `payments` vem por data.
+function settlementOf(payments, total, dueDate) {
+  let sumSoFar = 0;
+  const last = payments.find((p) => {
+    sumSoFar += p.amount;
+    return sumSoFar >= total - 0.009;
+  });
+  if (!last || !(total > 0)) return { paidAt: null, lateDays: 0 };
+  return { paidAt: last.date, lateDays: Math.max(dayOf(last.date) - dayOf(dueDate), 0) };
+}
+
 async function getBills(monthParam) {
   if (monthParam < TRACKING_START) return { month: monthParam, tracked: false, trackingStart: TRACKING_START };
 
@@ -72,6 +87,7 @@ async function getBills(monthParam) {
         total,
         paid,
         remaining: round2(Math.max(total - paid, 0)),
+        ...settlementOf(payments, total, c.nextDueDate),
         people: peopleRows,
         payments: payments.map((p) => ({
           id: p.id,

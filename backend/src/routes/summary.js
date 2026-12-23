@@ -4,6 +4,7 @@ const { parseMonthParam, periodLabelForDate, shiftMonthKey, monthKey, localNow }
 const { round2, sum, groupSumByEntity, groupSumByKey } = require('../utils/aggregate');
 const { getOpenInstallmentGroups } = require('../utils/installments');
 const { getCardInvoices } = require('../utils/cards');
+const { getBills } = require('../utils/bills');
 const { billingDateWhere, effectiveDate } = require('../utils/billing');
 const { getPeriodData, buildWithdrawalAdvice } = require('../utils/periodData');
 const { getCashOverview } = require('../utils/cashFlow');
@@ -65,13 +66,23 @@ router.get('/', async (req, res) => {
   if (isFuture) {
     for (let k = shiftMonthKey(todayKey, 1); k <= shiftMonthKey(monthParam, 1); k = shiftMonthKey(k, 1)) between.push(k);
   }
-  const [data, cash, openInstallments, cardInvoices] = await Promise.all([
+  const [data, cash, openInstallments, invoices, bills] = await Promise.all([
     getPeriodData(monthParam),
     isFuture || excludesPaid ? getCashOverview() : null,
     getOpenInstallmentGroups(),
     getCardInvoices(monthParam),
+    getBills(monthParam),
     ...between.map((k) => getPeriodData(k)),
   ]);
+
+  // Junta a cada cartão o pagamento da fatura ao banco/loja (Contas do mês),
+  // pra aba Cartões não chamar de "vencido" o que já foi pago. Fica null nos
+  // meses sem esse controle e em cartão sem fatura no período.
+  const billByCard = new Map((bills.cards || []).map((b) => [b.id, b]));
+  const cardInvoices = invoices.map((c) => {
+    const b = billByCard.get(c.paymentMethod.id);
+    return { ...c, bill: b ? { total: b.total, paid: b.paid, remaining: b.remaining, paidAt: b.paidAt, lateDays: b.lateDays } : null };
+  });
 
   // Pra período futuro, o que passa de um mês pro outro não é o saldo por
   // competência: a dívida do mês anterior você sempre paga, então só pesa

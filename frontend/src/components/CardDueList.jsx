@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { useDeleteExpense } from '../hooks/useDeleteExpense';
-import { formatCurrency, formatDate } from '../lib/format';
+import { formatCurrency, formatDate, formatDateShort, lateText } from '../lib/format';
 import { STATUS } from '../lib/colors';
 import { IconCheck, IconChevronRight, IconEdit, IconTrash } from './icons';
 import Modal from './Modal';
@@ -18,6 +18,43 @@ function daysUntil(dateStr) {
   const due = new Date(dateStr);
   const dueUtc = Date.UTC(due.getUTCFullYear(), due.getUTCMonth(), due.getUTCDate());
   return Math.round((dueUtc - todayUtc) / 86400000);
+}
+
+// O que dizer de cada fatura: paga (e se foi com atraso), a vencer ou
+// vencida. "Paga" vem do pagamento registrado em Contas do mês; sem ele, se
+// todas as compras estão marcadas, diz só que foram quitadas — a data da
+// marcação não é a data em que a fatura foi paga.
+function invoiceBadge(c) {
+  if (c.itemCount === 0) return { text: 'sem compras', color: STATUS.muted };
+  const { bill } = c;
+  if (bill?.paidAt && bill.remaining <= 0) {
+    return {
+      done: c.totalPending <= 0,
+      text: `✓ paga em ${formatDateShort(bill.paidAt)}`,
+      color: STATUS.good,
+      note: bill.lateDays > 0 ? lateText(bill.lateDays) : null,
+      noteColor: STATUS.serious,
+    };
+  }
+
+  const days = daysUntil(c.nextDueDate);
+  const partial = bill?.paid > 0 ? `${formatCurrency(bill.paid)} já pagos` : null;
+  if (c.totalPending <= 0) {
+    return {
+      done: true,
+      text: '✓ compras quitadas',
+      color: STATUS.good,
+      note: bill && days < 0 ? 'pagamento da fatura não registrado' : partial,
+      noteColor: STATUS.warning,
+    };
+  }
+  const due =
+    days < 0
+      ? { text: `vencida há ${-days} ${days === -1 ? 'dia' : 'dias'}`, color: STATUS.critical }
+      : days === 0
+        ? { text: 'vence hoje', color: STATUS.critical }
+        : { text: `em ${days} ${days === 1 ? 'dia' : 'dias'}`, color: days <= 3 ? STATUS.critical : days <= 7 ? STATUS.warning : STATUS.good };
+  return { ...due, note: partial, noteColor: STATUS.good };
 }
 
 const ALL_ID = '__all__';
@@ -190,17 +227,7 @@ export default function CardDueList({ cardInvoices, people, onSettled }) {
           const isBenefit = c.paymentMethod.type === 'VOUCHER' && c.paymentMethod.creditLimit != null;
           const benefitAvailable = isBenefit ? round2(c.paymentMethod.creditLimit - c.openInvoiceTotal) : null;
 
-          const days = daysUntil(c.nextDueDate);
-          let badgeColor = STATUS.good;
-          let badgeText = `em ${days} dias`;
-          if (days <= 0) {
-            badgeColor = STATUS.critical;
-            badgeText = days === 0 ? 'vence hoje' : 'vencido';
-          } else if (days <= 3) {
-            badgeColor = STATUS.critical;
-          } else if (days <= 7) {
-            badgeColor = STATUS.warning;
-          }
+          const badge = isDebt ? invoiceBadge(c) : null;
 
           const isOpen = expanded === c.paymentMethod.id;
           const isAll = activePersonId === ALL_ID;
@@ -236,16 +263,23 @@ export default function CardDueList({ cardInvoices, people, onSettled }) {
                     )}
                   </div>
                 </div>
-                <div className="text-right shrink-0">
+                <div className="text-right shrink-0 max-w-[55%]">
                   {isDebt ? (
                     <>
-                      <p className="text-sm font-semibold tabular-nums">{formatCurrency(c.totalPending)}</p>
-                      {c.totalPending < c.openInvoiceTotal && (
-                        <p className="text-[11px] text-muted tabular-nums">de {formatCurrency(c.openInvoiceTotal)} no total</p>
-                      )}
-                      <p className="text-xs font-medium" style={{ color: badgeColor }}>
-                        {badgeText}
+                      <p className={`text-sm font-semibold tabular-nums ${badge.done ? 'text-ink2 dark:text-ink2dk' : ''}`}>
+                        {formatCurrency(badge.done ? c.openInvoiceTotal : c.totalPending)}
                       </p>
+                      {!badge.done && c.totalPending < c.openInvoiceTotal && (
+                        <p className="text-xs text-muted tabular-nums">de {formatCurrency(c.openInvoiceTotal)} no total</p>
+                      )}
+                      <p className="text-xs font-medium" style={{ color: badge.color }}>
+                        {badge.text}
+                      </p>
+                      {badge.note && (
+                        <p className="text-xs font-medium" style={{ color: badge.noteColor }}>
+                          {badge.note}
+                        </p>
+                      )}
                     </>
                   ) : (
                     <>

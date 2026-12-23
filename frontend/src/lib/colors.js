@@ -60,4 +60,5 @@ export const STATUS = {
   warning: '#fbbf63',
   serious: '#fb923c',
   critical: '#f87171',
+  muted: '#7d87a8',
 };

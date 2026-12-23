@@ -6,7 +6,7 @@ import Card from './Card';
 import Modal from './Modal';
 import { DateField, MoneyField, PrimaryButton, SelectField, TextField } from './fields';
 import { STATUS } from '../lib/colors';
-import { formatCurrency, formatDate, formatDateShort, todayInput } from '../lib/format';
+import { formatCurrency, formatDate, formatDateShort, lateText, toInputDate, todayInput } from '../lib/format';
 
 // Contas do mês: as faturas que vencem no período, o que já foi pago ao
 // banco/loja e o que falta, de quem é cada parte, e quanto disso os
@@ -264,7 +264,18 @@ export default function BillsCard({ month, reloadKey, onLoaded, onChanged }) {
                   <p className="text-xs text-muted">
                     vence {formatDateShort(c.dueDate)} · fatura {formatCurrency(c.total)}
                     {c.paid > 0 && c.remaining > 0 && ` · pago ${formatCurrency(c.paid)}`}
+                    {c.paidAt && c.remaining <= 0 && ` · paga em ${formatDateShort(c.paidAt)}`}
                   </p>
+                  {c.remaining <= 0 && c.lateDays > 0 && (
+                    <p className="text-xs font-medium" style={{ color: STATUS.serious }}>
+                      {lateText(c.lateDays)}
+                    </p>
+                  )}
+                  {c.remaining > 0 && toInputDate(c.dueDate) < todayInput() && (
+                    <p className="text-xs font-medium" style={{ color: STATUS.critical }}>
+                      vencida
+                    </p>
+                  )}
                 </div>
                 <span
                   className="text-sm font-semibold tabular-nums shrink-0"
