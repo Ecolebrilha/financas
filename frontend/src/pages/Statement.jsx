@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAppData } from '../context/AppDataContext';
 import { useToast } from '../context/ToastContext';
 import Card from '../components/Card';
 import PeriodPicker from '../components/PeriodPicker';
 import { STATUS } from '../lib/colors';
-import { currentMonthKey, formatCurrency, formatDate, formatPeriodRange } from '../lib/format';
+import { currentPeriodLabel, formatCurrency, formatDate, formatPeriodRange } from '../lib/format';
 import { IconChevronRight } from '../components/icons';
 
 function round2(n) {
@@ -82,7 +83,9 @@ function copyViaTextarea(text) {
 export default function Statement() {
   const { activePeople } = useAppData();
   const showToast = useToast();
-  const [month, setMonth] = useState(currentMonthKey());
+  const [params, setParams] = useSearchParams();
+  const month = params.get('mes') || currentPeriodLabel();
+  const setMonth = (m) => setParams(m === currentPeriodLabel() ? {} : { mes: m }, { replace: true });
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [expandedId, setExpandedId] = useState(null);
@@ -140,8 +143,7 @@ export default function Statement() {
       <h1 className="text-xl font-bold">Extrato por pessoa</h1>
       <PeriodPicker month={month} onChange={setMonth} period={summary.period} />
       <p className="text-xs text-muted -mt-2">
-        Todos os gastos individuais de cada pessoa nesse período, com estornos e abatimentos já descontados do total. Toque
-        em "Copiar" pra levar um texto pronto pra mandar pra ela.
+        Toque numa pessoa pra ver os gastos dela e mandar o extrato pronto. Estornos e abatimentos já saem do total.
       </p>
 
       {groups.length === 0 ? (
@@ -215,13 +217,23 @@ export default function Statement() {
                         </li>
                       ))}
                     </ul>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(g)}
-                      className="w-full rounded-xl border border-black/10 dark:border-white/15 py-2.5 text-sm font-medium"
-                    >
-                      Copiar extrato de {g.person.name}
-                    </button>
+                    <div className="flex gap-2">
+                      <a
+                        href={`https://wa.me/?text=${encodeURIComponent(buildStatementText(g, summary.period))}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex-1 rounded-xl bg-blue-600 text-white text-center font-semibold py-3 text-sm"
+                      >
+                        Mandar no WhatsApp
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(g)}
+                        className="flex-1 rounded-xl border border-black/10 dark:border-white/15 py-3 text-sm font-medium"
+                      >
+                        Copiar texto
+                      </button>
+                    </div>
                   </div>
                 )}
               </Card>

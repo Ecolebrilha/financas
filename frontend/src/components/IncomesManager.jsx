@@ -2,19 +2,20 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { useAppData } from '../context/AppDataContext';
 import { useToast } from '../context/ToastContext';
+import { useDeleteIncome } from '../hooks/useDeleteIncome';
 import Modal from './Modal';
 import MonthPicker from './MonthPicker';
-import { NumberField, DateField, SelectField, TextField, PrimaryButton } from './fields';
+import { MoneyField, DateField, SelectField, TextField, PrimaryButton } from './fields';
 import { IconEdit, IconPlus, IconTrash } from './icons';
 import { INCOME_TYPE_LABELS } from '../lib/constants';
-import { currentMonthKey, formatCurrency, formatDate, toInputDate } from '../lib/format';
+import { currentMonthKey, formatCurrency, formatDate, toInputDate, todayInput } from '../lib/format';
 
-export function IncomeForm({ initial, onSubmit, onCancel, saving }) {
+export function IncomeForm({ initial, onSubmit, onCancel, onDelete, saving, submitLabel = 'Salvar' }) {
   const { activePeople } = useAppData();
   const [form, setForm] = useState({
     description: initial?.description || '',
     amount: initial ? String(initial.amount) : '',
-    date: initial ? toInputDate(initial.date) : toInputDate(new Date()),
+    date: initial ? toInputDate(initial.date) : todayInput(),
     type: initial?.type || 'SALARY',
     personId: initial?.personId || '',
   });
@@ -35,7 +36,7 @@ export function IncomeForm({ initial, onSubmit, onCancel, saving }) {
     <form onSubmit={handleSubmit} className="space-y-3">
       <TextField label="Descrição" placeholder="Ex: salário de agosto" value={form.description} onChange={set('description')} required />
       <div className="grid grid-cols-2 gap-3">
-        <NumberField label="Valor (R$)" min="0.01" value={form.amount} onChange={set('amount')} required />
+        <MoneyField label="Valor" min="0.01" value={form.amount} onChange={set('amount')} required />
         <DateField label="Data" value={form.date} onChange={set('date')} required />
       </div>
       <SelectField label="Tipo" value={form.type} onChange={set('type')} required>
@@ -54,19 +55,27 @@ export function IncomeForm({ initial, onSubmit, onCancel, saving }) {
         ))}
       </SelectField>
       <div className="flex gap-2 pt-1">
-        <button type="button" onClick={onCancel} className="flex-1 rounded-xl border border-black/10 dark:border-white/15 py-3 font-medium">
-          Cancelar
-        </button>
+        {onCancel && (
+          <button type="button" onClick={onCancel} className="flex-1 rounded-xl border border-black/10 dark:border-white/15 py-3 font-medium">
+            Cancelar
+          </button>
+        )}
         <PrimaryButton className="flex-1" disabled={saving}>
-          {saving ? 'Salvando…' : 'Salvar'}
+          {saving ? 'Salvando…' : submitLabel}
         </PrimaryButton>
       </div>
+      {onDelete && (
+        <button type="button" onClick={onDelete} className="w-full py-2 text-sm font-medium text-criticaldk">
+          {initial?.recurringIncomeId ? 'Pular esta receita neste mês' : 'Apagar esta receita'}
+        </button>
+      )}
     </form>
   );
 }
 
 export default function IncomesManager() {
   const showToast = useToast();
+  const deleteIncome = useDeleteIncome();
   const [month, setMonth] = useState(currentMonthKey());
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -114,14 +123,7 @@ export default function IncomesManager() {
   }
 
   async function handleDelete(item) {
-    if (!window.confirm(`Apagar "${item.description}"?`)) return;
-    try {
-      await api.incomes.remove(item.id);
-      showToast('Receita apagada.');
-      load();
-    } catch (e) {
-      showToast(e.message, 'error');
-    }
+    if (await deleteIncome(item)) load();
   }
 
   const total = items.reduce((s, i) => s + i.amount, 0);
@@ -131,7 +133,7 @@ export default function IncomesManager() {
       <MonthPicker month={month} onChange={setMonth} />
       <div className="flex items-center justify-between">
         <span className="text-sm text-muted">Total: {formatCurrency(total)}</span>
-        <button type="button" onClick={() => setCreating(true)} className="flex items-center gap-1 text-sm font-medium text-blue-600">
+        <button type="button" onClick={() => setCreating(true)} className="flex items-center gap-1 text-sm font-medium text-accent">
           <IconPlus width={16} height={16} /> Nova receita
         </button>
       </div>
@@ -151,14 +153,14 @@ export default function IncomesManager() {
                   {item.person ? ` · ${item.person.name}` : ''}
                 </p>
               </div>
-              <span className="text-sm font-semibold tabular-nums shrink-0" style={{ color: '#0ca30c' }}>
+              <span className="text-sm font-semibold tabular-nums shrink-0" style={{ color: '#34d399' }}>
                 {formatCurrency(item.amount)}
               </span>
               <div className="flex items-center gap-1 shrink-0">
                 <button type="button" onClick={() => setEditing(item)} className="p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10" aria-label="Editar">
                   <IconEdit width={16} height={16} />
                 </button>
-                <button type="button" onClick={() => handleDelete(item)} className="p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-critical" aria-label="Excluir">
+                <button type="button" onClick={() => handleDelete(item)} className="p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-criticaldk" aria-label="Excluir">
                   <IconTrash width={16} height={16} />
                 </button>
               </div>

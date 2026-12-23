@@ -39,7 +39,8 @@ finanças/
         ├── context/           # dados compartilhados (pessoas/categorias/
         │                        cartões) + toast de notificação
         ├── components/        # peças de UI reutilizáveis
-        ├── pages/             # Lançar, Painel, Gastos, Histórico, Mais
+        ├── hooks/             # exclusão de gasto/receita (igual em todas as telas)
+        ├── pages/             # Lançar, Painel, Gastos, Caixa, Mais…
         └── lib/                # formatação, paleta de cores, constantes
 ```
 
@@ -185,25 +186,27 @@ quanto ainda resta do limite.
 
 ## Funcionalidades
 
-- **Lançar** (tela inicial): formulário rápido de gasto, com opção de
-  parcelamento (lança automaticamente as parcelas futuras, mês a mês) ou
-  gasto fixo/recorrente (cria um "molde" que gera o lançamento todo mês
-  automaticamente).
-- **Painel**: totais do mês por pessoa/cartão/categoria, saldo
-  (receitas − gastos, incluindo saldo do mês anterior como um tipo de
-  receita), parcelas em aberto, gastos fixos do mês e vencimento dos
-  cartões.
-- **Gastos**: lista com filtros (mês ou período customizado, pessoa,
-  cartão, categoria, busca por texto), edição e exclusão. Excluir uma
-  parcela pergunta se é só aquela ou ela + as futuras do mesmo
-  parcelamento.
-- **Histórico**: evolução de gastos x receitas mês a mês, e gasto por
-  categoria (top 6) ao longo do tempo.
-- **Mais**: receitas avulsas (salário, VA/VR, saldo anterior, rendimento de
-  poupança, outras), **receitas fixas** (ex: salário todo dia 1, Flash todo
-  último dia útil do mês — geradas automaticamente todo mês, igual os
-  gastos fixos), gastos fixos/recorrentes, e cadastro de
-  pessoas/categorias/cartões (todos editáveis — nada é fixo no código).
+- **Lançar** (tela inicial): gasto, receita ou "me pagaram" (abatimento).
+  Os gastos que se repetem viram botões que preenchem tudo de uma vez;
+  forma de pagamento e categoria aparecem na ordem do que você mais usa, e
+  a categoria é sugerida pela descrição. Parcelado aceita o valor da
+  parcela ou o total da compra. Todo lançamento tem "Desfazer" (menos o
+  fixo, que se pausa em Mais → Gastos fixos).
+- **Painel**: dividido em Resumo (avisos, saldo e contas do mês), Pessoas,
+  Cartões e Detalhes. Aba e período ficam no endereço da página.
+- **Gastos**: por mês, por fatura (mesmo recorte do Painel) ou entre datas,
+  com busca que ignora acento. Tocar num gasto edita ou apaga.
+- **Caixa**: quanto dinheiro você tem e vai ter até o fim do período.
+- **Mais**: extrato por pessoa (com envio pelo WhatsApp), planejamento,
+  histórico, gastos e receitas fixas, e os cadastros.
+
+Apagar um gasto fixo (ou receita fixa) de um mês só "pula" aquele mês: o
+lançamento fica com valor zero, porque se fosse apagado seria gerado de
+novo. Ele some das listas e aparece como "pulado" em Painel → Detalhes,
+onde dá pra tocar e colocar o valor de volta.
+
+No celular, use "Adicionar à tela inicial" no navegador pra abrir o app em
+tela cheia, com ícone próprio.
 
 ## Observações técnicas
 

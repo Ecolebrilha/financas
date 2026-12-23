@@ -35,8 +35,16 @@ function monthKey(date) {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
+// "Agora" no relógio do Brasil (UTC-3, sem horário de verão), no mesmo
+// formato "dia civil em UTC" do resto do app. O servidor roda em UTC: sem
+// isso, das 21h à meia-noite o app já achava que era amanhã (e, no dia 10,
+// virava o período da fatura três horas antes).
+function localNow(now = new Date()) {
+  return new Date(now.getTime() - 3 * 60 * 60 * 1000);
+}
+
 function currentMonthKey() {
-  return monthKey(new Date());
+  return monthKey(localNow());
 }
 
 // "2026-08" + 1 -> "2026-09"
@@ -138,6 +146,7 @@ module.exports = {
   parseMonthParam,
   monthKey,
   currentMonthKey,
+  localNow,
   shiftMonthKey,
   addMonths,
   sameDay,

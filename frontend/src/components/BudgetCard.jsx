@@ -3,7 +3,7 @@ import { api } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import Card from './Card';
 import Modal from './Modal';
-import { NumberField, PrimaryButton, TextField } from './fields';
+import { MoneyField, PrimaryButton, TextField } from './fields';
 import { STATUS } from '../lib/colors';
 import { formatCurrency, formatDate } from '../lib/format';
 
@@ -107,9 +107,9 @@ function EditModal({ categories, onClose, onSaved }) {
               </p>
               <span className="text-xs text-muted">média {formatCurrency(c.average)}</span>
             </div>
-            <div className="grid grid-cols-[110px_1fr] gap-2">
-              <NumberField
-                label="Teto (R$)"
+            <div className="grid grid-cols-[130px_1fr] gap-2">
+              <MoneyField
+                label="Teto"
                 min="0"
                 value={draft[c.categoryId].limit}
                 onChange={(e) => setDraft((d) => ({ ...d, [c.categoryId]: { ...d[c.categoryId], limit: e.target.value } }))}
@@ -175,7 +175,7 @@ export default function BudgetCard({ month, refreshKey, categories: allCategorie
     <Card
       title="Teto de gastos"
       action={
-        <button type="button" onClick={() => setEditing(true)} className="text-xs font-medium" style={{ color: '#2a78d6' }}>
+        <button type="button" onClick={() => setEditing(true)} className="text-xs font-medium text-accent">
           Editar tetos
         </button>
       }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
 import { useToast } from '../context/ToastContext';
+import { useDeleteExpense } from '../hooks/useDeleteExpense';
 import Modal from './Modal';
 import ExpenseEditForm from './ExpenseEditForm';
 import { IconEdit, IconTrash } from './icons';
@@ -40,6 +41,7 @@ function groupByInvoice(items) {
 // precisar sair pra outra tela.
 export default function CreditLimitDetailModal({ paymentMethodId, onClose, onChanged }) {
   const showToast = useToast();
+  const deleteExpense = useDeleteExpense();
   const [detail, setDetail] = useState(null);
   const [error, setError] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -71,23 +73,9 @@ export default function CreditLimitDetailModal({ paymentMethodId, onClose, onCha
   }
 
   async function handleDelete(item) {
-    let scope;
-    if (item.installmentGroupId) {
-      const deleteAll = window.confirm(
-        'Esse gasto faz parte de um parcelamento.\n\nOK = apagar esta parcela e todas as futuras dela\nCancelar = apagar só esta parcela',
-      );
-      scope = deleteAll ? 'group' : undefined;
-    } else if (!window.confirm(`Apagar "${item.description}"?`)) {
-      return;
-    }
-    try {
-      await api.expenses.remove(item.id, scope ? { scope } : undefined);
-      showToast('Gasto apagado.');
-      load();
-      onChanged?.();
-    } catch (e) {
-      showToast(e.message, 'error');
-    }
+    if (!(await deleteExpense(item))) return;
+    load();
+    onChanged?.();
   }
 
   const today = currentPeriodLabel();
@@ -95,7 +83,7 @@ export default function CreditLimitDetailModal({ paymentMethodId, onClose, onCha
 
   return (
     <Modal title={detail ? `O que está usando o limite — ${detail.paymentMethod.name}` : 'Carregando…'} onClose={onClose}>
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {error && <p className="text-sm text-criticaldk">{error}</p>}
       {!detail && !error && <p className="text-sm text-muted py-4 text-center">Carregando…</p>}
       {detail && (
         <>
@@ -143,7 +131,7 @@ export default function CreditLimitDetailModal({ paymentMethodId, onClose, onCha
                         <button
                           type="button"
                           onClick={() => handleDelete(item)}
-                          className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-critical shrink-0"
+                          className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-criticaldk shrink-0"
                           aria-label="Excluir"
                         >
                           <IconTrash width={14} height={14} />

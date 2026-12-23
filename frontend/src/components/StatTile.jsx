@@ -3,14 +3,14 @@ import { formatCurrency } from '../lib/format';
 // Contrato da skill de dataviz: label (sem dois pontos) + value em destaque
 // + delta opcional (sinal + cor pela direção "boa" definida por goodIsUp).
 export default function StatTile({ label, value, delta, goodIsUp = true, tone }) {
-  const toneColor = tone === 'critical' ? '#d03b3b' : tone === 'good' ? '#0ca30c' : undefined;
+  const toneColor = tone === 'critical' ? '#f87171' : tone === 'good' ? '#34d399' : undefined;
 
   let deltaColor;
   let deltaText;
   if (delta !== undefined && delta !== null) {
     const isUp = delta >= 0;
     const isGood = isUp === goodIsUp;
-    deltaColor = isGood ? '#0ca30c' : '#d03b3b';
+    deltaColor = isGood ? '#34d399' : '#f87171';
     deltaText = `${isUp ? '+' : ''}${formatCurrency(delta)}`;
   }
 

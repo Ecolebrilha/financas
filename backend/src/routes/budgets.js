@@ -1,13 +1,13 @@
 const express = require('express');
 const prisma = require('../db');
-const { periodLabelForDate } = require('../utils/dates');
+const { periodLabelForDate, localNow } = require('../utils/dates');
 const { round2 } = require('../utils/aggregate');
 const { getBudgetOverview } = require('../utils/budget');
 
 const router = express.Router();
 
 router.get('/', async (req, res) => {
-  res.json(await getBudgetOverview(req.query.month || periodLabelForDate(new Date())));
+  res.json(await getBudgetOverview(req.query.month || periodLabelForDate(localNow())));
 });
 
 // Define (ou troca) o teto de uma categoria. monthlyLimit vazio/null

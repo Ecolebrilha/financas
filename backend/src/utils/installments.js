@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const prisma = require('../db');
-const { addMonths, startOfMonth } = require('./dates');
+const { addMonths, startOfMonth, localNow } = require('./dates');
 const { cached } = require('./cache');
 
 // Cria um gasto único, ou, se for parcelado com geração automática marcada,
@@ -51,11 +51,11 @@ async function createExpenseWithInstallments(data) {
 // data no mês atual ou em meses futuros) e quando termina.
 function getOpenInstallmentGroups(referenceDate) {
   if (referenceDate) return computeOpenInstallmentGroups(referenceDate);
-  const now = new Date();
+  const now = localNow();
   return cached(`installments:${now.getUTCFullYear()}-${now.getUTCMonth()}`, () => computeOpenInstallmentGroups(now));
 }
 
-async function computeOpenInstallmentGroups(referenceDate = new Date()) {
+async function computeOpenInstallmentGroups(referenceDate = localNow()) {
   const refStart = startOfMonth(referenceDate.getUTCFullYear(), referenceDate.getUTCMonth());
 
   const rows = await prisma.expense.findMany({

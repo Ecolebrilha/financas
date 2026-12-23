@@ -1,56 +1,126 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAppData } from '../context/AppDataContext';
 import { useToast } from '../context/ToastContext';
-import Card from '../components/Card';
+import { useDeleteExpense } from '../hooks/useDeleteExpense';
 import MonthPicker from '../components/MonthPicker';
+import PeriodPicker from '../components/PeriodPicker';
 import Modal from '../components/Modal';
 import ExpenseEditForm from '../components/ExpenseEditForm';
-import { SelectField, TextField, SegmentedControl } from '../components/fields';
-import { IconEdit, IconTrash } from '../components/icons';
-import { currentMonthKey, formatCurrency, formatDate } from '../lib/format';
-import { STATUS } from '../lib/colors';
+import ExpenseRow from '../components/ExpenseRow';
+import { DateField, SegmentedControl } from '../components/fields';
+import { IconSearch } from '../components/icons';
+import { currentMonthKey, currentPeriodLabel, formatCurrency, formatDayHeading, normalizeText, toInputDate } from '../lib/format';
 
 const PERIOD_MODES = [
-  { value: 'month', label: 'Mês' },
-  { value: 'range', label: 'Período' },
+  { value: 'mes', label: 'Mês' },
+  { value: 'fatura', label: 'Fatura' },
+  { value: 'datas', label: 'Datas' },
 ];
 
-export default function ExpensesList() {
-  const { activePeople, activeCategories, activePaymentMethods } = useAppData();
-  const showToast = useToast();
+function FilterSelect({ label, value, onChange, options }) {
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className={`min-w-0 w-full rounded-full border px-3 py-2 text-sm font-medium truncate ${
+        value ? 'border-blue-600 bg-blue-600 text-white' : 'border-black/10 dark:border-white/15 bg-transparent'
+      }`}
+    >
+      <option value="">{label}</option>
+      {options.map((o) => (
+        <option key={o.id} value={o.id}>
+          {o.name}
+        </option>
+      ))}
+    </select>
+  );
+}
 
-  const [periodMode, setPeriodMode] = useState('month');
-  const [month, setMonth] = useState(currentMonthKey());
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [personId, setPersonId] = useState('');
-  const [paymentMethodId, setPaymentMethodId] = useState('');
-  const [categoryId, setCategoryId] = useState('');
-  const [search, setSearch] = useState('');
+export default function ExpensesList() {
+  const { people, categories, paymentMethods } = useAppData();
+  const showToast = useToast();
+  const deleteExpense = useDeleteExpense();
+
+  // Filtros no endereço: o Painel abre esta tela já filtrada, e voltar ou
+  // recarregar não perde a busca.
+  const [params, setParams] = useSearchParams();
+  const get = (key) => params.get(key) || '';
+  const mode = PERIOD_MODES.some((m) => m.value === get('ver')) ? get('ver') : 'mes';
+  const month = get('mes') || (mode === 'fatura' ? currentPeriodLabel() : currentMonthKey());
+  const from = get('de');
+  const to = get('ate');
+  const personId = get('pessoa');
+  const paymentMethodId = get('cartao');
+  const categoryId = get('categoria');
+  const search = get('busca');
+
+  function update(changes) {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [key, value] of Object.entries(changes)) {
+          if (value) next.set(key, value);
+          else next.delete(key);
+        }
+        return next;
+      },
+      { replace: true },
+    );
+  }
 
   const [expenses, setExpenses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
+  const requestRef = useRef(0);
 
-  function load() {
-    setLoading(true);
-    const params = { personId, paymentMethodId, categoryId, search };
-    if (periodMode === 'month') params.month = month;
-    else {
-      if (from) params.from = from;
-      if (to) params.to = to;
-    }
+  // Só o período vai pro servidor; pessoa, cartão, categoria e busca filtram
+  // aqui mesmo, na hora, sem esperar a rede a cada letra.
+  function load({ silent = false } = {}) {
+    const request = ++requestRef.current;
+    if (!silent) setLoading(true);
+    const query = mode === 'mes' ? { month } : mode === 'fatura' ? { period: month } : { from, to };
     api.expenses
-      .list(params)
-      .then(setExpenses)
-      .catch((e) => showToast(e.message, 'error'))
-      .finally(() => setLoading(false));
+      .list(query)
+      .then((rows) => request === requestRef.current && setExpenses(rows))
+      .catch((e) => request === requestRef.current && showToast(e.message, 'error'))
+      .finally(() => request === requestRef.current && setLoading(false));
   }
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(load, [periodMode, month, from, to, personId, paymentMethodId, categoryId, search]);
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, month, from, to]);
+
+  const visible = useMemo(() => {
+    const words = normalizeText(search).split(/\s+/).filter(Boolean);
+    return expenses.filter((e) => {
+      if (personId && e.personId !== personId) return false;
+      if (paymentMethodId && e.paymentMethodId !== paymentMethodId) return false;
+      if (categoryId && e.categoryId !== categoryId) return false;
+      if (words.length === 0) return true;
+      const text = normalizeText(`${e.description} ${e.notes || ''} ${e.person.name} ${e.paymentMethod.name} ${e.category.name}`);
+      return words.every((w) => text.includes(w));
+    });
+  }, [expenses, personId, paymentMethodId, categoryId, search]);
+
+  const days = useMemo(() => {
+    const byDay = new Map();
+    for (const e of visible) {
+      const key = toInputDate(e.date);
+      if (!byDay.has(key)) byDay.set(key, { key, items: [], total: 0 });
+      const day = byDay.get(key);
+      day.items.push(e);
+      day.total += e.amount;
+    }
+    return [...byDay.values()];
+  }, [visible]);
+
+  const total = visible.reduce((s, e) => s + e.amount, 0);
+  const hasFilter = !!(personId || paymentMethodId || categoryId || search);
 
   async function handleSave(data) {
     setSaving(true);
@@ -58,7 +128,7 @@ export default function ExpensesList() {
       await api.expenses.update(editing.id, data);
       showToast('Gasto atualizado!');
       setEditing(null);
-      load();
+      load({ silent: true });
     } catch (e) {
       showToast(e.message, 'error');
     } finally {
@@ -66,134 +136,95 @@ export default function ExpensesList() {
     }
   }
 
-  async function handleDelete(expense) {
-    let scope;
-    if (expense.installmentGroupId) {
-      const deleteAll = window.confirm(
-        'Esse gasto faz parte de um parcelamento.\n\nOK = apagar esta parcela e todas as futuras dela\nCancelar = apagar só esta parcela',
-      );
-      scope = deleteAll ? 'group' : undefined;
-    } else if (!window.confirm(`Apagar "${expense.description}"?`)) {
-      return;
-    }
-    try {
-      await api.expenses.remove(expense.id, scope ? { scope } : undefined);
-      showToast('Gasto apagado.');
-      load();
-    } catch (e) {
-      showToast(e.message, 'error');
-    }
+  async function handleDelete() {
+    if (!(await deleteExpense(editing))) return;
+    setEditing(null);
+    load({ silent: true });
   }
 
-  const total = expenses.reduce((s, e) => s + e.amount, 0);
-
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <h1 className="text-xl font-bold">Gastos</h1>
 
-      <Card>
-        <div className="space-y-3">
-          <SegmentedControl options={PERIOD_MODES} value={periodMode} onChange={setPeriodMode} />
-          {periodMode === 'month' ? (
-            <MonthPicker month={month} onChange={setMonth} />
-          ) : (
-            <div className="grid grid-cols-2 gap-3">
-              <TextField label="De" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-              <TextField label="Até" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-            </div>
-          )}
-
-          <TextField label="Buscar" placeholder="Descrição contém…" value={search} onChange={(e) => setSearch(e.target.value)} />
-
-          <div className="grid grid-cols-1 gap-3">
-            <SelectField label="Pessoa" value={personId} onChange={(e) => setPersonId(e.target.value)}>
-              <option value="">Todas</option>
-              {activePeople.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </SelectField>
-            <SelectField label="Método de pagamento" value={paymentMethodId} onChange={(e) => setPaymentMethodId(e.target.value)}>
-              <option value="">Todos</option>
-              {activePaymentMethods.map((pm) => (
-                <option key={pm.id} value={pm.id}>
-                  {pm.name}
-                </option>
-              ))}
-            </SelectField>
-            <SelectField label="Categoria" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-              <option value="">Todas</option>
-              {activeCategories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </SelectField>
-          </div>
+      <SegmentedControl options={PERIOD_MODES} value={mode} onChange={(v) => update({ ver: v === 'mes' ? '' : v, mes: '', de: '', ate: '' })} />
+      {mode === 'mes' && <MonthPicker month={month} onChange={(m) => update({ mes: m })} />}
+      {mode === 'fatura' && <PeriodPicker month={month} onChange={(m) => update({ mes: m })} />}
+      {mode === 'datas' && (
+        <div className="grid grid-cols-2 gap-3">
+          <DateField label="De" value={from} onChange={(e) => update({ de: e.target.value })} />
+          <DateField label="Até" value={to} onChange={(e) => update({ ate: e.target.value })} />
         </div>
-      </Card>
+      )}
 
-      <div className="flex items-center justify-between px-1">
-        <span className="text-sm text-muted">{expenses.length} lançamento(s)</span>
-        <span className="text-sm font-semibold">{formatCurrency(total)}</span>
+      <div className="relative">
+        <IconSearch width={18} height={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
+        <input
+          type="search"
+          aria-label="Buscar gasto"
+          placeholder="Buscar por nome, loja, pessoa…"
+          value={search}
+          onChange={(e) => update({ busca: e.target.value })}
+          className="w-full rounded-xl border border-black/10 dark:border-white/15 bg-white dark:bg-white/5 pl-10 pr-3 py-2.5 text-base outline-none focus:ring-2 focus:ring-blue-400 dark:text-white"
+        />
+      </div>
+
+      <div className="grid grid-cols-3 gap-2">
+        <FilterSelect label="Pessoa" value={personId} onChange={(v) => update({ pessoa: v })} options={people.filter((p) => p.active || p.id === personId)} />
+        <FilterSelect
+          label="Pago com"
+          value={paymentMethodId}
+          onChange={(v) => update({ cartao: v })}
+          options={paymentMethods.filter((p) => p.active || p.id === paymentMethodId)}
+        />
+        <FilterSelect
+          label="Categoria"
+          value={categoryId}
+          onChange={(v) => update({ categoria: v })}
+          options={categories.filter((c) => c.active || c.id === categoryId)}
+        />
+      </div>
+
+      <div className="flex items-center justify-between gap-3 px-1 py-1">
+        <span className="text-sm text-muted">
+          {visible.length} {visible.length === 1 ? 'gasto' : 'gastos'}
+          {hasFilter && (
+            <button
+              type="button"
+              onClick={() => update({ pessoa: '', cartao: '', categoria: '', busca: '' })}
+              className="ml-2 py-1 font-medium text-accent"
+            >
+              Limpar filtros
+            </button>
+          )}
+        </span>
+        <span className="text-lg font-bold tabular-nums">{formatCurrency(total)}</span>
       </div>
 
       {loading ? (
         <p className="text-muted text-center py-10">Carregando…</p>
-      ) : expenses.length === 0 ? (
-        <p className="text-muted text-center py-10">Nenhum gasto encontrado com esses filtros.</p>
+      ) : visible.length === 0 ? (
+        <p className="text-muted text-center py-10">{hasFilter ? 'Nada encontrado com esses filtros.' : 'Nenhum gasto neste período.'}</p>
       ) : (
-        <ul className="space-y-2">
-          {expenses.map((e) => (
-            <li key={e.id} className="bg-surface dark:bg-surfacedk rounded-2xl border border-black/5 dark:border-white/10 p-3 flex items-center gap-3">
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium flex items-baseline gap-1.5 min-w-0">
-                  <span className="truncate min-w-0">{e.description}</span>
-                  {e.installmentTotal && (
-                    <span className="text-xs text-muted shrink-0">
-                      ({e.installmentNumber}/{e.installmentTotal})
-                    </span>
-                  )}
-                  {e.amount < 0 && <span className="text-xs font-medium shrink-0" style={{ color: STATUS.good }}>estorno</span>}
-                </p>
-                <p className="text-xs text-muted truncate">
-                  {formatDate(e.date)} · {e.person.name} · {e.category.name} · {e.paymentMethod.name}
-                  {e.billingDate ? ` · fatura ${formatDate(e.billingDate)}` : ''}
-                </p>
+        <div className="space-y-4">
+          {days.map((d) => (
+            <section key={d.key}>
+              <div className="flex items-baseline justify-between px-1 mb-1.5 text-sm text-ink2 dark:text-ink2dk">
+                <h2 className="font-medium">{formatDayHeading(`${d.key}T00:00:00.000Z`)}</h2>
+                {d.items.length > 1 && <span className="tabular-nums">{formatCurrency(d.total)}</span>}
               </div>
-              <span
-                className="text-sm font-semibold tabular-nums shrink-0"
-                style={e.amount < 0 ? { color: STATUS.good } : undefined}
-              >
-                {formatCurrency(e.amount)}
-              </span>
-              <div className="flex gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setEditing(e)}
-                  className="p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-ink2 dark:text-ink2dk"
-                  aria-label="Editar"
-                >
-                  <IconEdit width={16} height={16} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(e)}
-                  className="p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-critical"
-                  aria-label="Excluir"
-                >
-                  <IconTrash width={16} height={16} />
-                </button>
-              </div>
-            </li>
+              <ul className="bg-surface dark:bg-surfacedk rounded-2xl border border-black/5 dark:border-white/10 px-3 divide-y divide-black/5 dark:divide-white/10">
+                {d.items.map((e) => (
+                  <ExpenseRow key={e.id} expense={e} onClick={() => setEditing(e)} />
+                ))}
+              </ul>
+            </section>
           ))}
-        </ul>
+        </div>
       )}
 
       {editing && (
         <Modal title="Editar gasto" onClose={() => setEditing(null)}>
-          <ExpenseEditForm expense={editing} onSave={handleSave} onCancel={() => setEditing(null)} saving={saving} />
+          <ExpenseEditForm expense={editing} onSave={handleSave} onDelete={handleDelete} onCancel={() => setEditing(null)} saving={saving} />
         </Modal>
       )}
     </div>

@@ -99,3 +99,58 @@ export const IconCard = (props) =>
     props,
   );
 export const IconCheck = (props) => base(<polyline points="20 6 9 17 4 12" />, props);
+export const IconReceipt = (props) =>
+  base(
+    <>
+      <path d="M5 3v18l2.5-1.5L10 21l2-1.5L14 21l2.5-1.5L19 21V3l-2.5 1.5L14 3l-2 1.5L10 3 7.5 4.5Z" />
+      <line x1="9" y1="9" x2="15" y2="9" />
+      <line x1="9" y1="13" x2="15" y2="13" />
+    </>,
+    props,
+  );
+export const IconSearch = (props) => base(<><circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" /></>, props);
+export const IconAlert = (props) =>
+  base(
+    <>
+      <path d="M12 3 2.5 20h19Z" />
+      <line x1="12" y1="10" x2="12" y2="14" />
+      <line x1="12" y1="17" x2="12.01" y2="17" />
+    </>,
+    props,
+  );
+export const IconUsers = (props) =>
+  base(
+    <>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
+      <path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.5a6.5 6.5 0 0 1 3.5 5.5" />
+    </>,
+    props,
+  );
+export const IconTag = (props) =>
+  base(
+    <>
+      <path d="M3 11V4a1 1 0 0 1 1-1h7l10 10-8 8Z" />
+      <line x1="7.5" y1="7.5" x2="7.51" y2="7.5" />
+    </>,
+    props,
+  );
+export const IconRepeat = (props) =>
+  base(
+    <>
+      <polyline points="17 2 21 6 17 10" />
+      <path d="M3 11V9a3 3 0 0 1 3-3h15" />
+      <polyline points="7 22 3 18 7 14" />
+      <path d="M21 13v2a3 3 0 0 1-3 3H3" />
+    </>,
+    props,
+  );
+export const IconIncome = (props) =>
+  base(
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <polyline points="8 12 12 16 16 12" />
+      <line x1="12" y1="7.5" x2="12" y2="16" />
+    </>,
+    props,
+  );

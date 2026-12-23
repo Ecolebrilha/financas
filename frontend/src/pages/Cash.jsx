@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAppData } from '../context/AppDataContext';
 import { useToast } from '../context/ToastContext';
 import Card from '../components/Card';
 import Modal from '../components/Modal';
 import CardWithdrawalAdvice from '../components/CardWithdrawalAdvice';
-import { NumberField, PrimaryButton } from '../components/fields';
+import { MoneyField, PrimaryButton } from '../components/fields';
 import { IconEdit, IconPlus } from '../components/icons';
 import { STATUS } from '../lib/colors';
 import { formatCurrency, formatDate, formatDateShort, toInputDate } from '../lib/format';
@@ -179,7 +180,21 @@ export default function Cash() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(load, []);
 
-  if (error && !data) return <p className="text-sm text-red-600">{error}</p>;
+  function openBalance() {
+    setBalanceInput(String(data.account.balance));
+    setEditingBalance(true);
+  }
+
+  // O aviso do Painel ("saldo sem atualizar") abre direto no campo do saldo.
+  const [params, setParams] = useSearchParams();
+  useEffect(() => {
+    if (!data || !params.has('atualizar')) return;
+    openBalance();
+    setParams({}, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
+
+  if (error && !data) return <p className="text-sm text-criticaldk">{error}</p>;
   if (!data) return <p className="text-muted text-center py-10">Carregando…</p>;
 
   const { account, flash, separate, incoming, outgoing, result, withdrawal, period } = data;
@@ -187,11 +202,6 @@ export default function Cash() {
   const final = result.finalWithOthers;
   const missing = final < 0;
   const finalColor = missing ? STATUS.critical : STATUS.good;
-
-  function openBalance() {
-    setBalanceInput(String(account.balance));
-    setEditingBalance(true);
-  }
 
   async function saveBalance(e) {
     e.preventDefault();
@@ -340,7 +350,7 @@ export default function Cash() {
       <Card
         title="Dinheiro agora"
         action={
-          <button type="button" onClick={openBalance} className="flex items-center gap-1 text-xs font-medium text-blue-600">
+          <button type="button" onClick={openBalance} className="flex items-center gap-1 text-xs font-medium text-accent">
             <IconEdit width={14} height={14} /> Atualizar conta
           </button>
         }
@@ -363,7 +373,7 @@ export default function Cash() {
       <Card
         title="Separar pra pagar por fora"
         action={
-          <button type="button" onClick={() => setPicking(true)} className="flex items-center gap-1 text-xs font-medium text-blue-600">
+          <button type="button" onClick={() => setPicking(true)} className="flex items-center gap-1 text-xs font-medium text-accent">
             <IconPlus width={14} height={14} /> Separar
           </button>
         }
@@ -485,7 +495,7 @@ export default function Cash() {
       {editingBalance && (
         <Modal title="Quanto tem na conta agora?" onClose={() => setEditingBalance(false)}>
           <form onSubmit={saveBalance} className="space-y-3">
-            <NumberField label="Saldo em conta (R$)" value={balanceInput} onChange={(e) => setBalanceInput(e.target.value)} autoFocus required />
+            <MoneyField label="Saldo em conta" allowNegative big value={balanceInput} onChange={(e) => setBalanceInput(e.target.value)} autoFocus required />
             <p className="text-xs text-muted">Esse é o ponto de partida da conta. Atualize sempre que conferir o saldo no banco.</p>
             <div className="flex gap-2 pt-1">
               <button

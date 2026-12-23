@@ -1,10 +1,10 @@
 const express = require('express');
 const prisma = require('../db');
-const { parseMonthParam, periodLabelForDate, shiftMonthKey } = require('../utils/dates');
+const { parseMonthParam, periodLabelForDate, shiftMonthKey, monthKey, localNow } = require('../utils/dates');
 const { round2, sum, groupSumByEntity, groupSumByKey } = require('../utils/aggregate');
 const { getOpenInstallmentGroups } = require('../utils/installments');
 const { getCardInvoices } = require('../utils/cards');
-const { billingDateWhere } = require('../utils/billing');
+const { billingDateWhere, effectiveDate } = require('../utils/billing');
 const { getPeriodData, buildWithdrawalAdvice } = require('../utils/periodData');
 const { getCashOverview } = require('../utils/cashFlow');
 const { getProjection } = require('../utils/projection');
@@ -20,27 +20,31 @@ router.post('/projection', async (req, res) => {
 
 router.get('/history', async (req, res) => {
   const n = Math.min(Number(req.query.months) || 12, 36);
-  const today = new Date();
+  const today = localNow();
   const months = [];
   for (let i = n - 1; i >= 0; i--) {
     const d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - i, 1));
     months.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`);
   }
 
-  const results = [];
-  for (const m of months) {
-    const { start, end } = parseMonthParam(m);
-    const [expenses, incomes] = await Promise.all([
-      prisma.expense.findMany({ where: billingDateWhere(start, end), include: { category: true } }),
-      prisma.income.findMany({ where: { date: { gte: start, lt: end } } }),
-    ]);
-    results.push({
+  // Uma consulta só pro intervalo inteiro, separada por mês em memória
+  // (antes eram duas consultas por mês, uma depois da outra).
+  const start = parseMonthParam(months[0]).start;
+  const { end } = parseMonthParam(months[months.length - 1]);
+  const [allExpenses, allIncomes] = await Promise.all([
+    prisma.expense.findMany({ where: billingDateWhere(start, end), include: { category: true } }),
+    prisma.income.findMany({ where: { date: { gte: start, lt: end } } }),
+  ]);
+  const results = months.map((m) => {
+    const expenses = allExpenses.filter((e) => monthKey(effectiveDate(e)) === m);
+    const incomes = allIncomes.filter((i) => monthKey(i.date) === m);
+    return {
       month: m,
       totalExpenses: round2(sum(expenses, 'amount')),
       totalIncome: round2(sum(incomes, 'amount')),
       byCategory: groupSumByEntity(expenses, (e) => e.category, (e) => e.amount),
-    });
-  }
+    };
+  });
   res.json(results);
 });
 
@@ -49,7 +53,7 @@ router.get('/', async (req, res) => {
   // 11 a dia 10), não o mês civil — senão, entre o dia 11 e o fim do
   // mês, o padrão abriria sempre na fatura que já fechou/venceu em vez
   // da que está em aberto.
-  const todayKey = periodLabelForDate(new Date());
+  const todayKey = periodLabelForDate(localNow());
   const monthParam = req.query.month || todayKey;
   const isFuture = monthParam > todayKey;
   const excludesPaid = monthParam === todayKey;
@@ -155,8 +159,8 @@ router.get('/', async (req, res) => {
     byPaymentMethod: groupSumByEntity(data.expenses, (e) => e.paymentMethod, (e) => e.amount),
     byCategory: groupSumByEntity(data.expenses, (e) => e.category, (e) => e.amount),
     incomeByType: groupSumByKey(data.incomes, (i) => i.type, (i) => i.amount),
-    recurringExpenses: data.expenses.filter((e) => e.recurringTemplateId),
-    recurringIncomes: data.incomes.filter((i) => i.recurringIncomeId),
+    recurringExpenses: data.expenses.filter((e) => e.recurringTemplateId).concat(data.skippedExpenses),
+    recurringIncomes: data.incomes.filter((i) => i.recurringIncomeId).concat(data.skippedIncomes),
     openInstallments,
     cardInvoices,
     cardWithdrawal,

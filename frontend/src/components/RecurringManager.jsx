@@ -3,9 +3,9 @@ import { api } from '../api/client';
 import { useAppData } from '../context/AppDataContext';
 import { useToast } from '../context/ToastContext';
 import Modal from './Modal';
-import { TextField, NumberField, DateField, SelectField, PrimaryButton } from './fields';
+import { TextField, NumberField, MoneyField, DateField, SelectField, PrimaryButton } from './fields';
 import { IconEdit, IconPlus } from './icons';
-import { formatCurrency, toInputDate } from '../lib/format';
+import { formatCurrency, toInputDate, todayInput } from '../lib/format';
 
 export function RecurringForm({ initial, onSubmit, onCancel, saving }) {
   const { activePeople, activeCategories, activePaymentMethods } = useAppData();
@@ -16,7 +16,7 @@ export function RecurringForm({ initial, onSubmit, onCancel, saving }) {
     paymentMethodId: initial?.paymentMethodId || activePaymentMethods[0]?.id || '',
     categoryId: initial?.categoryId || activeCategories[0]?.id || '',
     dayOfMonth: initial ? String(initial.dayOfMonth) : '1',
-    startDate: initial ? toInputDate(initial.startDate) : toInputDate(new Date()),
+    startDate: initial ? toInputDate(initial.startDate) : todayInput(),
   });
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
 
@@ -37,8 +37,8 @@ export function RecurringForm({ initial, onSubmit, onCancel, saving }) {
     <form onSubmit={handleSubmit} className="space-y-3">
       <TextField label="Descrição" value={form.description} onChange={set('description')} required />
       <div className="grid grid-cols-2 gap-3">
-        <NumberField label="Valor (R$)" min="0.01" value={form.amount} onChange={set('amount')} required />
-        <NumberField label="Dia do mês" min="1" max="28" step="1" value={form.dayOfMonth} onChange={set('dayOfMonth')} required />
+        <MoneyField label="Valor" min="0.01" value={form.amount} onChange={set('amount')} required />
+        <NumberField label="Dia do mês" min="1" max="31" step="1" value={form.dayOfMonth} onChange={set('dayOfMonth')} required />
       </div>
       <SelectField label="Pessoa" value={form.personId} onChange={set('personId')} required>
         {activePeople.map((p) => (
@@ -135,8 +135,11 @@ export default function RecurringManager() {
 
   return (
     <div>
-      <div className="flex items-center justify-end mb-2">
-        <button type="button" onClick={() => setCreating(true)} className="flex items-center gap-1 text-sm font-medium text-blue-600">
+      <div className="flex items-center justify-between gap-3 mb-2">
+        <span className="text-sm text-muted">
+          {formatCurrency(items.filter((i) => i.active).reduce((s, i) => s + i.amount, 0))} por mês
+        </span>
+        <button type="button" onClick={() => setCreating(true)} className="flex items-center gap-1 text-sm font-medium text-accent">
           <IconPlus width={16} height={16} /> Novo gasto fixo
         </button>
       </div>

@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { api } from '../api/client';
 import { useToast } from '../context/ToastContext';
+import { useConfirm } from '../context/ConfirmContext';
+import { useDeleteExpense } from '../hooks/useDeleteExpense';
 import { categoricalColor, STATUS } from '../lib/colors';
-import { formatCurrency, formatDate, toInputDate } from '../lib/format';
+import { formatCurrency, formatDate } from '../lib/format';
 import Modal from './Modal';
 import ExpenseEditForm from './ExpenseEditForm';
-import { NumberField, DateField, TextField } from './fields';
+import PaymentForm from './PaymentForm';
 import { IconEdit, IconCheck, IconPlus, IconTrash } from './icons';
 
 function SettleToggle({ expense, onChanged }) {
@@ -55,71 +57,6 @@ function SettleToggle({ expense, onChanged }) {
   );
 }
 
-// Abatimento: a pessoa adianta um valor sem estar quitando uma compra
-// específica (ex: Pix avulso "toma aí 100 reais"). Só desconta do total
-// pendente dela aqui — não risca nenhum gasto como pago.
-//
-// A data decide em qual período o abatimento entra (mesma lógica de
-// fatura do resto do app) — por isso o padrão é "hoje" só quando hoje
-// cai dentro do período que você está vendo no Painel; se você estiver
-// olhando um período que já fechou, sugere o último dia dele, senão o
-// abatimento parece "sumir" ao cair sozinho no período seguinte.
-function defaultPaymentDate(period) {
-  const today = new Date();
-  if (!period) return toInputDate(today);
-  const start = new Date(period.start);
-  const end = new Date(period.end);
-  if (today >= start && today <= end) return toInputDate(today);
-  return toInputDate(today < start ? start : end);
-}
-
-function PaymentForm({ initial, period, onSubmit, onCancel, saving }) {
-  const [amount, setAmount] = useState(initial ? String(initial.amount) : '');
-  const [date, setDate] = useState(() => (initial ? toInputDate(initial.date) : defaultPaymentDate(period)));
-  const [notes, setNotes] = useState(initial?.notes || '');
-  const [selfCovers, setSelfCovers] = useState(initial ? initial.selfCovers !== false : true);
-
-  function handleSubmit(e) {
-    e.preventDefault();
-    if (!amount) return;
-    onSubmit({ amount: Number(amount), date, notes: notes || undefined, selfCovers });
-  }
-
-  return (
-    <form onSubmit={handleSubmit} className="space-y-2 rounded-xl bg-black/5 dark:bg-white/10 p-3 mb-2">
-      <div className="grid grid-cols-2 gap-2">
-        <NumberField label="Valor (R$)" min="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required autoFocus />
-        <DateField label="Data" value={date} onChange={(e) => setDate(e.target.value)} required />
-      </div>
-      <p className="text-xs text-muted -mt-1">A data decide em qual período o abatimento entra.</p>
-      <TextField label="Observação (opcional)" placeholder="Ex: Pix adiantado" value={notes} onChange={(e) => setNotes(e.target.value)} />
-      <label className="flex items-start gap-2 text-sm">
-        <input type="checkbox" className="mt-1" checked={selfCovers} onChange={(e) => setSelfCovers(e.target.checked)} />
-        <span>
-          Eu cubro essa diferença na fatura
-          <span className="block text-xs text-muted">Desmarque se o valor foi repassado pra outra pessoa e não sai do seu bolso.</span>
-        </span>
-      </label>
-      <div className="flex gap-2 pt-1">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="flex-1 rounded-xl border border-black/10 dark:border-white/15 py-2 text-sm font-medium"
-        >
-          Cancelar
-        </button>
-        <button
-          type="submit"
-          disabled={saving}
-          className="flex-1 rounded-xl bg-blue-600 text-white text-sm font-semibold py-2 disabled:opacity-50"
-        >
-          {saving ? 'Salvando…' : 'Salvar'}
-        </button>
-      </div>
-    </form>
-  );
-}
-
 // Tiles grandes em vez de barrinhas finas — o pedido foi "mais rápido de
 // ver quem gastou quanto". O valor em destaque é o total gasto menos os
 // abatimentos avulsos já registrados (Pix que a pessoa te mandou) — NÃO
@@ -131,6 +68,8 @@ function PaymentForm({ initial, period, onSubmit, onCancel, saving }) {
 // registrados.
 export default function PersonBreakdown({ data, expenses, payments, period, onChanged }) {
   const showToast = useToast();
+  const confirm = useConfirm();
+  const deleteExpense = useDeleteExpense();
   const [expandedId, setExpandedId] = useState(null);
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -194,7 +133,8 @@ export default function PersonBreakdown({ data, expenses, payments, period, onCh
   }
 
   async function handleDeletePayment(id) {
-    if (!window.confirm('Apagar esse abatimento?')) return;
+    const ok = await confirm({ title: 'Apagar este abatimento?', options: [{ value: true, label: 'Apagar', danger: true }] });
+    if (!ok) return;
     try {
       await api.payments.remove(id);
       showToast('Abatimento removido.');
@@ -205,28 +145,18 @@ export default function PersonBreakdown({ data, expenses, payments, period, onCh
   }
 
   async function handleDeleteExpense(expense) {
-    let scope;
-    if (expense.installmentGroupId) {
-      const deleteAll = window.confirm(
-        'Esse gasto faz parte de um parcelamento.\n\nOK = apagar esta parcela e todas as futuras dela\nCancelar = apagar só esta parcela',
-      );
-      scope = deleteAll ? 'group' : undefined;
-    } else if (!window.confirm(`Apagar "${expense.description}"?`)) {
-      return;
-    }
-    try {
-      await api.expenses.remove(expense.id, scope ? { scope } : undefined);
-      showToast('Gasto apagado.');
-      onChanged?.();
-    } catch (e) {
-      showToast(e.message, 'error');
-    }
+    if (await deleteExpense(expense)) onChanged?.();
   }
 
   async function handleSettleAll() {
     const pending = expandedExpenses.filter((e) => !e.settledAt && e.amount >= 0);
     if (pending.length === 0) return;
-    if (!window.confirm(`Marcar ${pending.length} gasto(s) de ${expandedPerson.name} como pago(s)?`)) return;
+    const ok = await confirm({
+      title: `Marcar tudo de ${expandedPerson.name} como pago?`,
+      message: `${pending.length} gasto(s) deste período ficam riscados na fatura. Não muda o total que ela te deve.`,
+      options: [{ value: true, label: 'Marcar como pago' }],
+    });
+    if (!ok) return;
     try {
       await Promise.all(pending.map((e) => api.expenses.settle(e.id, true)));
       showToast(`${pending.length} gasto(s) marcado(s) como pago.`);
@@ -319,7 +249,7 @@ export default function PersonBreakdown({ data, expenses, payments, period, onCh
                   <button
                     type="button"
                     onClick={() => handleDeletePayment(p.id)}
-                    className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-critical shrink-0"
+                    className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-criticaldk shrink-0"
                     aria-label="Remover abatimento"
                   >
                     <IconTrash width={14} height={14} />
@@ -330,12 +260,15 @@ export default function PersonBreakdown({ data, expenses, payments, period, onCh
           )}
 
           {addingPayment ? (
-            <PaymentForm
-              period={period}
-              onSubmit={handleCreatePayment}
-              onCancel={() => setAddingPayment(false)}
-              saving={savingPayment}
-            />
+            <div className="rounded-xl bg-black/5 dark:bg-white/10 p-3 mb-2">
+              <PaymentForm
+                period={period}
+                owed={Math.round((expandedPerson.total - (paymentsByPerson.get(expandedId) || 0)) * 100) / 100}
+                onSubmit={handleCreatePayment}
+                onCancel={() => setAddingPayment(false)}
+                saving={savingPayment}
+              />
+            </div>
           ) : (
             <button
               type="button"
@@ -383,7 +316,7 @@ export default function PersonBreakdown({ data, expenses, payments, period, onCh
                 <button
                   type="button"
                   onClick={() => handleDeleteExpense(e)}
-                  className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-critical shrink-0"
+                  className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-criticaldk shrink-0"
                   aria-label="Excluir"
                 >
                   <IconTrash width={15} height={15} />

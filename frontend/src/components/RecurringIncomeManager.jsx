@@ -3,10 +3,10 @@ import { api } from '../api/client';
 import { useAppData } from '../context/AppDataContext';
 import { useToast } from '../context/ToastContext';
 import Modal from './Modal';
-import { TextField, NumberField, DateField, SelectField, SegmentedControl, PrimaryButton } from './fields';
+import { TextField, NumberField, MoneyField, DateField, SelectField, SegmentedControl, PrimaryButton } from './fields';
 import { IconEdit, IconPlus } from './icons';
 import { INCOME_TYPE_LABELS } from '../lib/constants';
-import { formatCurrency, toInputDate } from '../lib/format';
+import { formatCurrency, toInputDate, todayInput } from '../lib/format';
 
 const TIMING_OPTIONS = [
   { value: 'dia', label: 'Dia fixo do mês' },
@@ -21,7 +21,7 @@ export function RecurringIncomeForm({ initial, onSubmit, onCancel, saving }) {
     personId: initial?.personId || activePeople[0]?.id || '',
     type: initial?.type || 'SALARY',
     dayOfMonth: initial ? String(initial.dayOfMonth) : '1',
-    startDate: initial ? toInputDate(initial.startDate) : toInputDate(new Date()),
+    startDate: initial ? toInputDate(initial.startDate) : todayInput(),
   });
   const [timing, setTiming] = useState(initial?.lastBusinessDay ? 'ultimo_util' : 'dia');
   const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
@@ -42,7 +42,7 @@ export function RecurringIncomeForm({ initial, onSubmit, onCancel, saving }) {
   return (
     <form onSubmit={handleSubmit} className="space-y-3">
       <TextField label="Descrição" placeholder="Ex: salário líquido" value={form.description} onChange={set('description')} required />
-      <NumberField label="Valor (R$)" min="0.01" value={form.amount} onChange={set('amount')} required />
+      <MoneyField label="Valor" min="0.01" value={form.amount} onChange={set('amount')} required />
       <SelectField label="Tipo" value={form.type} onChange={set('type')} required>
         {Object.entries(INCOME_TYPE_LABELS).map(([value, label]) => (
           <option key={value} value={value}>
@@ -61,7 +61,7 @@ export function RecurringIncomeForm({ initial, onSubmit, onCancel, saving }) {
 
       <SegmentedControl options={TIMING_OPTIONS} value={timing} onChange={setTiming} />
       {timing === 'dia' ? (
-        <NumberField label="Dia do mês" min="1" max="28" step="1" value={form.dayOfMonth} onChange={set('dayOfMonth')} required />
+        <NumberField label="Dia do mês" min="1" max="31" step="1" value={form.dayOfMonth} onChange={set('dayOfMonth')} required />
       ) : (
         <p className="text-xs text-muted">
           Será lançado automaticamente na última segunda-a-sexta de cada mês (não considera feriados).
@@ -143,8 +143,11 @@ export default function RecurringIncomeManager() {
 
   return (
     <div>
-      <div className="flex items-center justify-end mb-2">
-        <button type="button" onClick={() => setCreating(true)} className="flex items-center gap-1 text-sm font-medium text-blue-600">
+      <div className="flex items-center justify-between gap-3 mb-2">
+        <span className="text-sm text-muted">
+          {formatCurrency(items.filter((i) => i.active).reduce((s, i) => s + i.amount, 0))} por mês
+        </span>
+        <button type="button" onClick={() => setCreating(true)} className="flex items-center gap-1 text-sm font-medium text-accent">
           <IconPlus width={16} height={16} /> Nova receita fixa
         </button>
       </div>
@@ -162,7 +165,7 @@ export default function RecurringIncomeManager() {
                   {item.lastBusinessDay ? 'último dia útil do mês' : `todo dia ${item.dayOfMonth}`}
                 </p>
               </div>
-              <span className="text-sm font-semibold tabular-nums shrink-0" style={{ color: '#0ca30c' }}>
+              <span className="text-sm font-semibold tabular-nums shrink-0" style={{ color: '#34d399' }}>
                 {formatCurrency(item.amount)}
               </span>
               <div className="flex items-center gap-1 shrink-0">

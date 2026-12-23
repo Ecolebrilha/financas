@@ -1,8 +1,7 @@
 const prisma = require('../db');
-const { shiftMonthKey, invoicePeriodForMonthParam, addMonths, periodLabelForDate } = require('./dates');
+const { shiftMonthKey, invoicePeriodForMonthParam, periodLabelForDate, localNow } = require('./dates');
 const { round2, sum, groupSumByEntity } = require('./aggregate');
-const { materializeRecurringForMonth } = require('./recurring');
-const { materializeRecurringIncomeForMonth } = require('./recurringIncome');
+const { materializePeriod } = require('./materialize');
 const { getUsedCreditLimits, getDynamicCreditLimits } = require('./cards');
 const { matchesInvoicePeriod } = require('./billing');
 const { cached } = require('./cache');
@@ -16,24 +15,14 @@ const WITHDRAWAL_FEE_RATES = { 1: 0.0357, 2: 0.0779 };
 // tudo que o Painel precisa pra aquele período especificamente — sem a
 // parte de projeção/carry-over, que é responsabilidade de quem chama.
 function getPeriodData(monthParam) {
-  return cached(`period:${monthParam}:${periodLabelForDate(new Date())}`, () => computePeriodData(monthParam));
+  return cached(`period:${monthParam}:${periodLabelForDate(localNow())}`, () => computePeriodData(monthParam));
 }
 
 async function computePeriodData(monthParam) {
-  const { year, monthIndex, start, end } = invoicePeriodForMonthParam(monthParam);
-  const previousMonth = addMonths(new Date(Date.UTC(year, monthIndex, 1)), -1);
+  const { start, end } = invoicePeriodForMonthParam(monthParam);
+  await materializePeriod(monthParam);
 
-  // Materializa os recorrentes dos dois meses civis que o período cobre,
-  // mesmo que sejam períodos futuros — assim, ao navegar pra frente, o
-  // Painel já mostra a projeção de receitas/gastos fixos daquele período.
-  await Promise.all([
-    materializeRecurringForMonth(year, monthIndex),
-    materializeRecurringIncomeForMonth(year, monthIndex),
-    materializeRecurringForMonth(previousMonth.getUTCFullYear(), previousMonth.getUTCMonth()),
-    materializeRecurringIncomeForMonth(previousMonth.getUTCFullYear(), previousMonth.getUTCMonth()),
-  ]);
-
-  const [allExpenses, incomes, payments] = await Promise.all([
+  const [allExpenses, allIncomes, payments] = await Promise.all([
     // Não dá pra filtrar isso direto no banco por um único intervalo de
     // datas: cada cartão pode ter seu próprio dia de corte (ex: Riachuelo
     // vence dia 15), então o período de fatura de uma compra depende de
@@ -55,7 +44,13 @@ async function computePeriodData(monthParam) {
       orderBy: { date: 'desc' },
     }),
   ]);
-  const expenses = allExpenses.filter((e) => matchesInvoicePeriod(e, monthParam));
+  // Fixo pulado neste mês (valor zero, ver DELETE /expenses/:id) não entra em
+  // nenhuma lista nem contagem — vai à parte, só pro Painel poder restaurar.
+  const periodRows = allExpenses.filter((e) => matchesInvoicePeriod(e, monthParam));
+  const expenses = periodRows.filter((e) => e.amount !== 0);
+  const skippedExpenses = periodRows.filter((e) => e.amount === 0 && e.recurringTemplateId);
+  const incomes = allIncomes.filter((i) => i.amount !== 0);
+  const skippedIncomes = allIncomes.filter((i) => i.amount === 0 && i.recurringIncomeId);
 
   const householdExpenses = round2(sum(expenses, 'amount'));
   // Saldo é sempre da sua parte: sua receita menos só os SEUS gastos — o
@@ -103,7 +98,7 @@ async function computePeriodData(monthParam) {
     // verdade, ver Caixa). Qualquer outro período (futuro ou passado): vale
     // o que foi depositado NAQUELE período menos o que foi gasto no cartão
     // NAQUELE período — usar o saldo de hoje em todo mês contava errado.
-    const isCurrentPeriod = monthParam === periodLabelForDate(new Date());
+    const isCurrentPeriod = monthParam === periodLabelForDate(localNow());
     linkedCardDetails = linkedCards.map((card) => {
       const onCard = expenses.filter((e) => e.paymentMethodId === card.id);
       const limit = isCurrentPeriod
@@ -154,7 +149,7 @@ async function computePeriodData(monthParam) {
   // "pagamento final das despesas dos cartões"), não um "pagar menos", e
   // contar isso como dívida sua afundaria o histórico. Abatimento no seu
   // próprio nome nunca é dívida sua com você mesmo.
-  const isClosedPeriod = monthParam < periodLabelForDate(new Date());
+  const isClosedPeriod = monthParam < periodLabelForDate(localNow());
   const abatements = isClosedPeriod
     ? 0
     : round2(sum(payments.filter((p) => p.selfCovers && !p.person?.isSelf), 'amount'));
@@ -163,6 +158,8 @@ async function computePeriodData(monthParam) {
     start,
     end,
     expenses,
+    skippedExpenses,
+    skippedIncomes,
     incomes,
     incomesForBalance,
     linkedCardDetails,

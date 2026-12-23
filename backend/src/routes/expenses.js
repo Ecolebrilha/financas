@@ -1,7 +1,9 @@
 const express = require('express');
 const prisma = require('../db');
 const { createExpenseWithInstallments } = require('../utils/installments');
-const { billingDateWhere } = require('../utils/billing');
+const { billingDateWhere, matchesInvoicePeriod } = require('../utils/billing');
+const { materializePeriod } = require('../utils/materialize');
+const { getExpenseSuggestions } = require('../utils/suggestions');
 const { addMonths } = require('../utils/dates');
 
 const router = express.Router();
@@ -14,6 +16,7 @@ function parseDate(str) {
 router.get('/', async (req, res) => {
   const {
     month,
+    period,
     personId,
     paymentMethodId,
     categoryId,
@@ -25,7 +28,14 @@ router.get('/', async (req, res) => {
   } = req.query;
 
   let where = {};
-  if (month) {
+  if (period) {
+    // Fatura (igual ao Painel): cada cartão tem o próprio dia de corte, então
+    // busca uma janela folgada e filtra pela regra de cada cartão.
+    if (!/^\d{4}-\d{2}$/.test(period)) return res.status(400).json({ error: 'period deve ser YYYY-MM' });
+    await materializePeriod(period);
+    const [y, m] = period.split('-').map(Number);
+    where = billingDateWhere(new Date(Date.UTC(y, m - 3, 1)), new Date(Date.UTC(y, m + 1, 1)));
+  } else if (month) {
     const [y, m] = month.split('-').map(Number);
     where = billingDateWhere(new Date(Date.UTC(y, m - 1, 1)), new Date(Date.UTC(y, m, 1)));
   } else if (from || to) {
@@ -38,10 +48,41 @@ router.get('/', async (req, res) => {
   if (categoryId) where.categoryId = categoryId;
   if (installmentGroupId) where.installmentGroupId = installmentGroupId;
   if (recurringTemplateId) where.recurringTemplateId = recurringTemplateId;
-  if (search) where.description = { contains: search };
+  if (search) where.description = { contains: search, mode: 'insensitive' };
+  where.amount = { not: 0 }; // fixo pulado no mês não é gasto
 
   const expenses = await prisma.expense.findMany({ where, include: INCLUDE, orderBy: { date: 'desc' } });
-  res.json(expenses);
+  res.json(period ? expenses.filter((e) => matchesInvoicePeriod(e, period)) : expenses);
+});
+
+// Preenchimento rápido da tela Lançar (gastos que se repetem, formas de
+// pagamento e categorias mais usadas). Precisa vir antes de "/:id".
+router.get('/suggestions', async (req, res) => {
+  res.json(await getExpenseSuggestions());
+});
+
+// Últimos lançamentos feitos (pela ordem em que foram lançados, não pela
+// data da compra), pra conferir o que acabou de entrar. Fixos gerados
+// sozinhos ficam de fora; de um parcelamento aparece só a primeira linha.
+router.get('/recent', async (req, res) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 5, 1), 30);
+  const rows = await prisma.expense.findMany({
+    where: { recurringTemplateId: null },
+    include: INCLUDE,
+    orderBy: [{ createdAt: 'desc' }, { installmentNumber: 'asc' }],
+    take: limit * 30,
+  });
+  const seen = new Set();
+  const recent = [];
+  for (const row of rows) {
+    if (row.installmentGroupId) {
+      if (seen.has(row.installmentGroupId)) continue;
+      seen.add(row.installmentGroupId);
+    }
+    recent.push(row);
+    if (recent.length === limit) break;
+  }
+  res.json(recent);
 });
 
 router.get('/:id', async (req, res) => {
@@ -173,8 +214,16 @@ router.delete('/:id', async (req, res) => {
   // scope=group apaga esta parcela e todas as futuras do mesmo grupo
   const { scope } = req.query;
   try {
-    const expense = await prisma.expense.findUnique({ where: { id: req.params.id } });
+    const expense = await prisma.expense.findUnique({ where: { id: req.params.id }, include: { recurringTemplate: true } });
     if (!expense) return res.status(404).json({ error: 'Gasto não encontrado' });
+
+    // Gasto fixo com o molde ainda ativo: apagar a linha não adianta, ela é
+    // gerada de novo na próxima consulta. Zera o valor, e a linha zerada é a
+    // marca de "pulado neste mês".
+    if (expense.recurringTemplate?.active) {
+      await prisma.expense.update({ where: { id: expense.id }, data: { amount: 0, settledAt: null, unpaid: false } });
+      return res.status(204).end();
+    }
 
     if (scope === 'group' && expense.installmentGroupId) {
       await prisma.expense.deleteMany({

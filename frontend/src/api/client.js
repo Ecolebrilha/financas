@@ -16,7 +16,36 @@ export function clearAuthToken() {
   localStorage.removeItem(AUTH_KEY);
 }
 
+// O servidor (plano free do Render) dorme sem uso e leva até ~1 min pra
+// acordar. Quando um pedido passa de alguns segundos, avisa a tela (ver
+// ServerStatus) em vez de deixar só um "Carregando…" sem explicação.
+const SLOW_AFTER_MS = 4000;
+let slowRequests = 0;
+
+function notifySlow(delta) {
+  slowRequests += delta;
+  window.dispatchEvent(new CustomEvent('financas:slow', { detail: slowRequests > 0 }));
+}
+
 async function request(path, options = {}) {
+  let slow = false;
+  const timer = setTimeout(() => {
+    slow = true;
+    notifySlow(1);
+  }, SLOW_AFTER_MS);
+  try {
+    return await send(path, options);
+  } catch (e) {
+    // fetch rejeita com TypeError em inglês ("Failed to fetch") sem rede
+    if (e instanceof TypeError) throw new Error('Sem conexão com o servidor. Confira a internet e tente de novo.');
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    if (slow) notifySlow(-1);
+  }
+}
+
+async function send(path, options) {
   const token = getAuthToken();
   const res = await fetch(`${BASE}${path}`, {
     headers: {
@@ -75,6 +104,8 @@ export const api = {
   expenses: {
     list: (params) => request(`/expenses${qs(params)}`),
     get: (id) => request(`/expenses/${id}`),
+    recent: (limit) => request(`/expenses/recent${qs({ limit })}`),
+    suggestions: () => request('/expenses/suggestions'),
     create: (data) => request('/expenses', { method: 'POST', body: JSON.stringify(data) }),
     update: (id, data, params) => request(`/expenses/${id}${qs(params)}`, { method: 'PUT', body: JSON.stringify(data) }),
     remove: (id, params) => request(`/expenses/${id}${qs(params)}`, { method: 'DELETE' }),

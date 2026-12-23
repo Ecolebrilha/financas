@@ -388,4 +388,4 @@ function parseMessage(text, { people, methods, categories, now = new Date() }) {
   };
 }
 
-module.exports = { parseMessage, localToday, norm };
+module.exports = { parseMessage, localToday, norm, CATEGORY_KEYWORDS };

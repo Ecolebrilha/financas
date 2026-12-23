@@ -37,3 +37,29 @@ input[type='number']::-webkit-inner-spin-button {
 .safe-bottom {
   padding-bottom: env(safe-area-inset-bottom);
 }
+
+/* Faixas que rolam de lado (sugestões, filtros) sem barra aparecendo. */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Data e mês nativos: calendário e ícone no tom escuro. */
+input[type='date'],
+input[type='month'] {
+  color-scheme: dark;
+}
+
+:focus-visible {
+  outline: 2px solid #6ba6f5;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

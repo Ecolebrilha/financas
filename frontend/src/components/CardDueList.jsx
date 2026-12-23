@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api/client';
 import { useToast } from '../context/ToastContext';
+import { useDeleteExpense } from '../hooks/useDeleteExpense';
 import { formatCurrency, formatDate } from '../lib/format';
 import { STATUS } from '../lib/colors';
 import { IconCheck, IconChevronRight, IconEdit, IconTrash } from './icons';
@@ -23,6 +24,7 @@ const ALL_ID = '__all__';
 
 function ItemRow({ item, onSettled, personName, onEdit, showSettle }) {
   const showToast = useToast();
+  const deleteExpense = useDeleteExpense();
   const [busy, setBusy] = useState(false);
   const settled = !!item.settledAt;
   const isRefund = item.amount < 0;
@@ -41,22 +43,7 @@ function ItemRow({ item, onSettled, personName, onEdit, showSettle }) {
   }
 
   async function handleDelete() {
-    let scope;
-    if (item.installmentGroupId) {
-      const deleteAll = window.confirm(
-        'Esse gasto faz parte de um parcelamento.\n\nOK = apagar esta parcela e todas as futuras dela\nCancelar = apagar só esta parcela',
-      );
-      scope = deleteAll ? 'group' : undefined;
-    } else if (!window.confirm(`Apagar "${item.description}"?`)) {
-      return;
-    }
-    try {
-      await api.expenses.remove(item.id, scope ? { scope } : undefined);
-      showToast('Gasto apagado.');
-      onSettled();
-    } catch (e) {
-      showToast(e.message, 'error');
-    }
+    if (await deleteExpense(item)) onSettled();
   }
 
   return (
@@ -118,7 +105,7 @@ function ItemRow({ item, onSettled, personName, onEdit, showSettle }) {
       <button
         type="button"
         onClick={handleDelete}
-        className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-critical shrink-0"
+        className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-criticaldk shrink-0"
         aria-label="Excluir"
       >
         <IconTrash width={15} height={15} />
@@ -130,6 +117,7 @@ function ItemRow({ item, onSettled, personName, onEdit, showSettle }) {
 export default function CardDueList({ cardInvoices, people, onSettled }) {
   const showToast = useToast();
   const [expanded, setExpanded] = useState(null);
+  const [showEmpty, setShowEmpty] = useState(false);
   const defaultPersonId = people?.find((p) => p.isSelf)?.id || people?.[0]?.id || null;
   const [selectedPersonId, setSelectedPersonId] = useState(defaultPersonId);
   const [editing, setEditing] = useState(null);
@@ -154,7 +142,10 @@ export default function CardDueList({ cardInvoices, people, onSettled }) {
   }
 
   const activePersonId = selectedPersonId || defaultPersonId;
-  const sorted = [...cardInvoices].sort((a, b) => new Date(a.nextDueDate) - new Date(b.nextDueDate));
+  // Cartão sem compra no período e sem nada atrasado só ocupa espaço.
+  const hasSomething = (c) => c.itemCount > 0 || c.priorPendingTotal > 0;
+  const sorted = cardInvoices.filter((c) => showEmpty || hasSomething(c)).sort((a, b) => new Date(a.nextDueDate) - new Date(b.nextDueDate));
+  const emptyCount = cardInvoices.filter((c) => !hasSomething(c)).length;
 
   return (
     <div>
@@ -317,6 +308,11 @@ export default function CardDueList({ cardInvoices, people, onSettled }) {
           );
         })}
       </ul>
+      {emptyCount > 0 && (
+        <button type="button" onClick={() => setShowEmpty((v) => !v)} className="mt-2 py-1 text-sm font-medium text-accent">
+          {showEmpty ? 'Esconder os sem compras' : `Mostrar ${emptyCount} sem compras neste período`}
+        </button>
+      )}
 
       {editing && (
         <Modal title="Editar gasto" onClose={() => setEditing(null)}>

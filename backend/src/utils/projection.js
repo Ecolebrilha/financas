@@ -1,4 +1,4 @@
-const { periodLabelForDate, shiftMonthKey, addMonths } = require('./dates');
+const { periodLabelForDate, shiftMonthKey, addMonths, localNow } = require('./dates');
 const { round2, sum } = require('./aggregate');
 const { getPeriodData, WITHDRAWAL_FEE_RATES } = require('./periodData');
 const { getCashOverview } = require('./cashFlow');
@@ -172,7 +172,7 @@ async function getBaseBalances(keys, todayKey) {
 // `scenarios`: lista de cenários (ex: um por carro), cada um com `name`.
 async function getProjection({ months = 8, scenarios = [], extras } = {}) {
   const count = Math.min(Math.max(Math.round(num(months, 8)), 2), 18);
-  const todayKey = periodLabelForDate(new Date());
+  const todayKey = periodLabelForDate(localNow());
   const keys = Array.from({ length: count }, (_, i) => shiftMonthKey(todayKey, i));
 
   const baseByKey = await getBaseBalances(keys, todayKey);

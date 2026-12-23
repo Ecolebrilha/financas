@@ -28,6 +28,9 @@ export default {
         good: '#0ca30c',
         gooddk: '#34d399',
         warning: '#fbbf63',
+        // Azul de links e da aba ativa: mais claro que o dos botões, pra dar
+        // leitura como texto em cima do fundo escuro.
+        accent: '#6ba6f5',
         serious: '#fb923c',
         critical: '#d03b3b',
         criticaldk: '#f87171',

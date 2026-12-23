@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client';
 import { useToast } from '../context/ToastContext';
+import { useConfirm } from '../context/ConfirmContext';
 import Card from './Card';
 import Modal from './Modal';
-import { DateField, NumberField, PrimaryButton, SelectField, TextField } from './fields';
+import { DateField, MoneyField, PrimaryButton, SelectField, TextField } from './fields';
 import { STATUS } from '../lib/colors';
-import { formatCurrency, formatDate, formatDateShort, toInputDate } from '../lib/format';
+import { formatCurrency, formatDate, formatDateShort, todayInput } from '../lib/format';
 
 // Contas do mês: as faturas que vencem no período, o que já foi pago ao
 // banco/loja e o que falta, de quem é cada parte, e quanto disso os
@@ -34,10 +35,11 @@ function ProgressBar({ paid, total }) {
 
 function BillModal({ bill, month, onClose, onChanged }) {
   const showToast = useToast();
+  const confirm = useConfirm();
   const [saving, setSaving] = useState(false);
   const [amount, setAmount] = useState('');
   const [personId, setPersonId] = useState('');
-  const [date, setDate] = useState(toInputDate(new Date()));
+  const [date, setDate] = useState(todayInput());
   const [notes, setNotes] = useState('');
 
   async function pay(payload, message) {
@@ -49,20 +51,25 @@ function BillModal({ bill, month, onClose, onChanged }) {
       setNotes('');
       onChanged();
     } catch (e) {
-      showToast(e.message);
+      showToast(e.message, 'error');
     } finally {
       setSaving(false);
     }
   }
 
   async function remove(id) {
-    if (!window.confirm('Apagar esse pagamento?')) return;
+    const ok = await confirm({
+      title: 'Apagar este pagamento?',
+      message: 'As compras que ele quitou voltam a ficar pendentes.',
+      options: [{ value: true, label: 'Apagar', danger: true }],
+    });
+    if (!ok) return;
     try {
       await api.bills.removePayment(id);
       showToast('Pagamento apagado.');
       onChanged();
     } catch (e) {
-      showToast(e.message);
+      showToast(e.message, 'error');
     }
   }
 
@@ -115,7 +122,7 @@ function BillModal({ bill, month, onClose, onChanged }) {
                     {p.notes ? ` · ${p.notes}` : ''}
                   </p>
                 </div>
-                <button type="button" onClick={() => remove(p.id)} className="text-xs text-red-500 shrink-0">
+                <button type="button" onClick={() => remove(p.id)} className="text-xs text-criticaldk shrink-0">
                   apagar
                 </button>
               </li>
@@ -143,7 +150,7 @@ function BillModal({ bill, month, onClose, onChanged }) {
             }}
           >
             <p className="text-sm font-semibold">Ou registre um pagamento parcial</p>
-            <NumberField label="Valor pago" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0,00" />
+            <MoneyField label="Valor pago" value={amount} onChange={(e) => setAmount(e.target.value)} />
             <SelectField label="Esse valor é a parte de quem?" value={personId} onChange={(e) => setPersonId(e.target.value)}>
               <option value="">Dividido entre todos (proporcional)</option>
               {bill.people.map((p) => (
@@ -162,7 +169,9 @@ function BillModal({ bill, month, onClose, onChanged }) {
   );
 }
 
-export default function BillsCard({ month, reloadKey }) {
+// `onLoaded` devolve os dados pro Painel (avisos do topo); `onChanged` avisa
+// que um pagamento mudou, porque ele também quita compras nos cartões.
+export default function BillsCard({ month, reloadKey, onLoaded, onChanged }) {
   const [data, setData] = useState(null);
   const [openId, setOpenId] = useState(null);
   const [showOthers, setShowOthers] = useState(false);
@@ -174,7 +183,9 @@ export default function BillsCard({ month, reloadKey }) {
     api.bills
       .get(month)
       .then((d) => {
-        if (d.month === monthRef.current) setData(d);
+        if (d.month !== monthRef.current) return;
+        setData(d);
+        onLoaded?.(d);
       })
       .catch(() => {});
   }
@@ -199,10 +210,7 @@ export default function BillsCard({ month, reloadKey }) {
         </span>
       }
     >
-      <p className="text-xs text-muted -mt-2 mb-3">
-        As faturas que vencem neste período: quanto já foi pago ao banco/loja e quanto ainda falta. Toque numa conta pra marcar
-        como paga ou registrar um pagamento parcial.
-      </p>
+      <p className="text-xs text-muted -mt-2 mb-3">Toque numa conta pra marcar como paga ou registrar um pagamento parcial.</p>
 
       <div className="grid grid-cols-2 gap-2">
         <Tile label="Falta pagar às lojas" value={formatCurrency(totals.remaining)} hint="soma do que falta em todas as faturas" />
@@ -271,7 +279,17 @@ export default function BillsCard({ month, reloadKey }) {
         ))}
       </ul>
 
-      {open && <BillModal bill={open} month={month} onClose={() => setOpenId(null)} onChanged={load} />}
+      {open && (
+        <BillModal
+          bill={open}
+          month={month}
+          onClose={() => setOpenId(null)}
+          onChanged={() => {
+            load();
+            onChanged?.();
+          }}
+        />
+      )}
     </Card>
   );
 }
