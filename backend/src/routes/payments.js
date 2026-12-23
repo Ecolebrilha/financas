@@ -7,6 +7,9 @@ function parseDate(str) {
   return new Date(`${str}T00:00:00.000Z`);
 }
 
+// Fatura escolhida ("YYYY-MM"); vazio = o período é decidido pela data.
+const isValidMonth = (month) => !month || /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
+
 router.get('/', async (req, res) => {
   const { personId, from, to } = req.query;
   const where = {};
@@ -21,7 +24,7 @@ router.get('/', async (req, res) => {
 });
 
 router.post('/', async (req, res) => {
-  const { personId, amount, date, notes, selfCovers } = req.body;
+  const { personId, amount, date, notes, selfCovers, month } = req.body;
   if (!personId || amount === undefined || !date) {
     return res.status(400).json({ error: 'personId, amount e date são obrigatórios' });
   }
@@ -29,8 +32,9 @@ router.post('/', async (req, res) => {
   if (!Number.isFinite(value) || value <= 0) {
     return res.status(400).json({ error: 'amount deve ser um número maior que zero' });
   }
+  if (!isValidMonth(month)) return res.status(400).json({ error: 'month deve ser YYYY-MM' });
   const payment = await prisma.payment.create({
-    data: { personId, amount: value, date: parseDate(date), notes: notes || null, selfCovers: selfCovers !== false },
+    data: { personId, amount: value, date: parseDate(date), notes: notes || null, selfCovers: selfCovers !== false, month: month || null },
     include: { person: true },
   });
   res.status(201).json(payment);
@@ -43,6 +47,10 @@ router.put('/:id', async (req, res) => {
   if (body.date !== undefined) data.date = parseDate(body.date);
   if (body.notes !== undefined) data.notes = body.notes || null;
   if (body.selfCovers !== undefined) data.selfCovers = !!body.selfCovers;
+  if (body.month !== undefined) {
+    if (!isValidMonth(body.month)) return res.status(400).json({ error: 'month deve ser YYYY-MM' });
+    data.month = body.month || null;
+  }
   if (body.amount !== undefined) {
     const value = Number(body.amount);
     if (!Number.isFinite(value) || value <= 0) {

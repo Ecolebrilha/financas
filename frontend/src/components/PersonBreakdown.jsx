@@ -4,7 +4,7 @@ import { useToast } from '../context/ToastContext';
 import { useConfirm } from '../context/ConfirmContext';
 import { useDeleteExpense } from '../hooks/useDeleteExpense';
 import { categoricalColor, STATUS } from '../lib/colors';
-import { formatCurrency, formatDate } from '../lib/format';
+import { formatCurrency, formatDate, formatMonthLabel } from '../lib/format';
 import Modal from './Modal';
 import ExpenseEditForm from './ExpenseEditForm';
 import PaymentForm from './PaymentForm';
@@ -66,7 +66,7 @@ function SettleToggle({ expense, onChanged }) {
 // de gastos daquela pessoa, cada um editável e com caixinha de quitar
 // (só afeta a fatura do cartão, não esse total), além dos abatimentos já
 // registrados.
-export default function PersonBreakdown({ data, expenses, payments, period, onChanged }) {
+export default function PersonBreakdown({ data, expenses, payments, month, onChanged }) {
   const showToast = useToast();
   const confirm = useConfirm();
   const deleteExpense = useDeleteExpense();
@@ -108,7 +108,7 @@ export default function PersonBreakdown({ data, expenses, payments, period, onCh
     setSavingPayment(true);
     try {
       await api.payments.create({ personId: expandedId, ...payload });
-      showToast('Abatimento registrado!');
+      showToast(`Abatido da fatura de ${formatMonthLabel(payload.month).toLowerCase()}!`);
       setAddingPayment(false);
       onChanged?.();
     } catch (e) {
@@ -262,7 +262,7 @@ export default function PersonBreakdown({ data, expenses, payments, period, onCh
           {addingPayment ? (
             <div className="rounded-xl bg-black/5 dark:bg-white/10 p-3 mb-2">
               <PaymentForm
-                period={period}
+                month={month}
                 owed={Math.round((expandedPerson.total - (paymentsByPerson.get(expandedId) || 0)) * 100) / 100}
                 onSubmit={handleCreatePayment}
                 onCancel={() => setAddingPayment(false)}

@@ -200,6 +200,10 @@ quanto ainda resta do limite.
 - **Mais**: extrato por pessoa (com envio pelo WhatsApp), planejamento,
   histórico, gastos e receitas fixas, e os cadastros.
 
+O abatimento guarda a data em que foi pago e, à parte, a fatura que ele
+abate: dá pra registrar em 20/12 o pagamento da fatura que venceu em 10/12.
+O que vem do Telegram não tem fatura escolhida e segue a data.
+
 Apagar um gasto fixo (ou receita fixa) de um mês só "pula" aquele mês: o
 lançamento fica com valor zero, porque se fosse apagado seria gerado de
 novo. Ele some das listas e aparece como "pulado" em Painel → Detalhes,
