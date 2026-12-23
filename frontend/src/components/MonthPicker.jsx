@@ -1,4 +1,4 @@
-import { formatMonthLabel, shiftMonthKey } from '../lib/format';
+import { currentMonthKey, formatMonthLabel, shiftMonthKey } from '../lib/format';
 import { IconChevronLeft, IconChevronRight } from './icons';
 
 export default function MonthPicker({ month, onChange }) {
@@ -12,7 +12,14 @@ export default function MonthPicker({ month, onChange }) {
       >
         <IconChevronLeft />
       </button>
-      <span className="font-semibold">{formatMonthLabel(month)}</span>
+      <div className="text-center leading-tight">
+        <span className="font-semibold block">{formatMonthLabel(month)}</span>
+        {month !== currentMonthKey() && (
+          <button type="button" onClick={() => onChange(currentMonthKey())} className="px-2 pt-1 text-xs font-medium text-accent">
+            Voltar pro mês atual
+          </button>
+        )}
+      </div>
       <button
         type="button"
         aria-label="Próximo mês"

@@ -2,7 +2,7 @@ const express = require('express');
 const prisma = require('../db');
 const { INCOME_TYPES } = require('../constants');
 const { materializeRecurringIncomeForMonth } = require('../utils/recurringIncome');
-const { startOfMonth, clampDay, lastBusinessDayOfMonth } = require('../utils/dates');
+const { startOfMonth, clampDay, lastBusinessDayOfMonth, localNow } = require('../utils/dates');
 
 const router = express.Router();
 const INCLUDE = { person: true };
@@ -11,9 +11,9 @@ const INCLUDE = { person: true };
 // não sobrescreve o que já existe, então sincroniza o(s) lançamento(s)
 // deste mês em diante pra refletir a edição do template na hora.
 async function syncMaterializedFromTemplate(template) {
-  const now = new Date();
+  const now = localNow();
   const monthStart = startOfMonth(now.getUTCFullYear(), now.getUTCMonth());
-  const rows = await prisma.income.findMany({ where: { recurringIncomeId: template.id, date: { gte: monthStart } } });
+  const rows = await prisma.income.findMany({ where: { recurringIncomeId: template.id, date: { gte: monthStart }, amount: { not: 0 } } });
   for (const row of rows) {
     const year = row.date.getUTCFullYear();
     const monthIndex = row.date.getUTCMonth();
@@ -96,7 +96,7 @@ router.put('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     const item = await prisma.recurringIncome.update({ where: { id: req.params.id }, data: { active: false } });
-    const now = new Date();
+    const now = localNow();
     const monthStart = startOfMonth(now.getUTCFullYear(), now.getUTCMonth());
     await prisma.income.deleteMany({ where: { recurringIncomeId: item.id, date: { gte: monthStart } } });
     res.json(item);

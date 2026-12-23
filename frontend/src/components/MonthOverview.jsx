@@ -60,6 +60,14 @@ export default function MonthOverview({
     }
   }
 
+  const lines = [
+    [`Já pago em Pix, débito ou Flash${paidExcluded ? ' (fora da conta)' : ''}`, expensesImmediate],
+    ['Seu cartão a vencer', expensesCard],
+    ['Abatimentos dos outros, que você cobre na fatura', abatements],
+    ['Salário e outras receitas', incomeRegular],
+    ['A receber dos outros (Pix/Flash)', incomeFromOthers],
+  ].filter(([, value]) => value > 0);
+
   return (
     <div>
       <button
@@ -70,7 +78,7 @@ export default function MonthOverview({
       >
         <span className="text-sm text-muted">
           {isFuture ? 'Simulação de saldo' : 'Seu saldo do mês'}
-          {canShowDetail && <span className="text-[11px]"> (toque pra detalhar)</span>}
+          {canShowDetail && <span className="block text-xs text-accent">Ver detalhes</span>}
         </span>
         <span className="text-3xl font-bold tabular-nums" style={{ color: isNegative ? STATUS.critical : STATUS.good }}>
           {formatCurrency(headline)}
@@ -89,21 +97,14 @@ export default function MonthOverview({
         <span style={{ color: STATUS.critical }}>Seus gastos {formatCurrency(expenses)}</span>
         <span style={{ color: STATUS.good }}>Receita {formatCurrency(income)}</span>
       </div>
-      {expensesImmediate != null && expensesCard != null && (
-        <div className="flex items-center justify-between mt-1 text-[11px] text-muted">
-          <span>já pago (Pix/Débito/Flash) {formatCurrency(expensesImmediate)}{paidExcluded ? ' — fora da conta' : ''}</span>
-          <span>cartão a vencer {formatCurrency(expensesCard)}</span>
-        </div>
-      )}
-      {abatements > 0 && (
-        <div className="mt-1 text-[11px] text-muted">abatimentos dos outros (você cobre na fatura) {formatCurrency(abatements)}</div>
-      )}
-      {incomeRegular != null && incomeFromOthers != null && incomeFromOthers > 0 && (
-        <div className="flex items-center justify-between mt-1 text-[11px] text-muted">
-          <span>salário/fixa {formatCurrency(incomeRegular)}</span>
-          <span>a receber de outros (Pix/Flash) {formatCurrency(incomeFromOthers)}</span>
-        </div>
-      )}
+      <dl className="mt-3 space-y-1 text-xs text-muted">
+        {lines.map(([label, value]) => (
+          <div key={label} className="flex justify-between gap-3">
+            <dt>{label}</dt>
+            <dd className="tabular-nums shrink-0">{formatCurrency(value)}</dd>
+          </div>
+        ))}
+      </dl>
       {isNegative && (
         <p className="text-xs mt-2" style={{ color: STATUS.critical }}>
           {isFuture
@@ -121,8 +122,7 @@ export default function MonthOverview({
       )}
       {householdExpenses > expenses && (
         <p className="text-xs text-muted mt-2 pt-2 border-t border-black/5 dark:border-white/10">
-          Gasto total da família no período: {formatCurrency(householdExpenses)} (inclui o que ainda vai ser cobrado dos
-          outros — veja em Vencimento dos cartões).
+          Gasto da casa toda no período: {formatCurrency(householdExpenses)}, contando o que os outros vão te pagar.
         </p>
       )}
       {showDetail && canShowDetail && (

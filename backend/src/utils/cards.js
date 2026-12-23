@@ -1,7 +1,8 @@
 const prisma = require('../db');
-const { dueDateForPeriodLabel, PRIMARY_CYCLE_DAY, periodLabelForDate, invoicePeriodForMonthParam } = require('./dates');
+const { dueDateForPeriodLabel, PRIMARY_CYCLE_DAY, periodLabelForDate, invoicePeriodForMonthParam, localNow } = require('./dates');
 const { round2 } = require('./aggregate');
 const { cached } = require('./cache');
+const { materializePeriod } = require('./materialize');
 const { effectiveDate, periodLabelFor } = require('./billing');
 
 // Para cada cartão de crédito ativo (e também Pix/Flash, que não têm
@@ -18,10 +19,11 @@ const { effectiveDate, periodLabelFor } = require('./billing');
 // não fazer uma dívida antiga sumir só porque você navegou pro mês
 // seguinte, mas também sem inflar o total do período atual com ela.
 function getCardInvoices(monthParam) {
-  return cached(`cards:${monthParam}:${periodLabelForDate(new Date())}`, () => computeCardInvoices(monthParam));
+  return cached(`cards:${monthParam}:${periodLabelForDate(localNow())}`, () => computeCardInvoices(monthParam));
 }
 
 async function computeCardInvoices(monthParam) {
+  await materializePeriod(monthParam);
   const cards = await prisma.paymentMethod.findMany({
     where: { type: { in: ['CREDIT_CARD', 'PIX', 'VOUCHER'] }, active: true },
     orderBy: { sortOrder: 'asc' },
@@ -34,7 +36,8 @@ async function computeCardInvoices(monthParam) {
   const [dynamicLimits, allExpenses] = await Promise.all([
     getDynamicCreditLimits(cards),
     prisma.expense.findMany({
-      where: { paymentMethodId: { in: cards.map((c) => c.id) } },
+      // valor zero = gasto fixo pulado no mês (ver DELETE /expenses/:id)
+      where: { paymentMethodId: { in: cards.map((c) => c.id) }, amount: { not: 0 } },
       include: { person: true },
       orderBy: { date: 'desc' },
     }),
@@ -93,6 +96,7 @@ async function computeCardInvoices(monthParam) {
         installmentNumber: e.installmentNumber,
         installmentTotal: e.installmentTotal,
         installmentGroupId: e.installmentGroupId,
+        recurringTemplateId: e.recurringTemplateId,
         unpaid: e.unpaid,
         payrollDeducted: e.payrollDeducted,
       });
@@ -173,7 +177,7 @@ async function getUsedCreditLimits(cards) {
   if (cardIds.length === 0) return new Map();
   // "Hoje" aqui também é o período de fatura (dia 11 a dia 10) em que a
   // data atual cai, não o mês civil — mesma correção aplicada no Painel.
-  const today = periodLabelForDate(new Date());
+  const today = periodLabelForDate(localNow());
   const cardsById = new Map(cards.map((c) => [c.id, c]));
   const expenses = await prisma.expense.findMany({ where: { paymentMethodId: { in: cardIds } } });
 
@@ -198,9 +202,9 @@ async function getUsedCreditLimits(cards) {
 async function getUsedLimitDetail(cardId) {
   const card = await prisma.paymentMethod.findUnique({ where: { id: cardId } });
   if (!card) return null;
-  const today = periodLabelForDate(new Date());
+  const today = periodLabelForDate(localNow());
   const expenses = await prisma.expense.findMany({
-    where: { paymentMethodId: cardId },
+    where: { paymentMethodId: cardId, amount: { not: 0 } },
     include: { person: true },
     orderBy: { date: 'asc' },
   });
@@ -229,6 +233,7 @@ async function getUsedLimitDetail(cardId) {
       notes: e.notes,
       billingDate: e.billingDate,
       installmentGroupId: e.installmentGroupId,
+      recurringTemplateId: e.recurringTemplateId,
       unpaid: e.unpaid,
       payrollDeducted: e.payrollDeducted,
     }))
@@ -252,7 +257,7 @@ async function getUsedLimitDetail(cardId) {
 async function getDynamicCreditLimits(cards) {
   const linked = cards.filter((c) => c.creditLimitIncomeType);
   if (linked.length === 0) return new Map();
-  const today = periodLabelForDate(new Date());
+  const today = periodLabelForDate(localNow());
   const { start, end } = invoicePeriodForMonthParam(today);
   const types = [...new Set(linked.map((c) => c.creditLimitIncomeType))];
   const incomes = await prisma.income.findMany({ where: { type: { in: types }, date: { gte: start, lt: end } } });

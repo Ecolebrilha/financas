@@ -231,7 +231,7 @@ export default function ProjectionCard() {
     <Card
       title="Projeção: assinatura do carro"
       action={
-        <button type="button" onClick={() => setEditing(true)} className="text-xs font-medium" style={{ color: '#2a78d6' }}>
+        <button type="button" onClick={() => setEditing(true)} className="text-xs font-medium text-accent">
           Ajustar
         </button>
       }
@@ -321,8 +321,7 @@ export default function ProjectionCard() {
             type="button"
             onClick={() => run()}
             disabled={loading}
-            className="mt-2 text-xs font-medium disabled:opacity-60"
-            style={{ color: '#2a78d6' }}
+            className="mt-2 text-xs font-medium disabled:opacity-60 text-accent"
           >
             {loading ? 'Recalculando…' : 'Recalcular'}
           </button>

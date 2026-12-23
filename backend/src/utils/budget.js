@@ -25,7 +25,7 @@ function toItem(e) {
 
 async function ownExpenses() {
   return prisma.expense.findMany({
-    where: { person: { isSelf: true }, payrollDeducted: false },
+    where: { person: { isSelf: true }, payrollDeducted: false, amount: { not: 0 } },
     include: { paymentMethod: true, category: true },
     orderBy: { date: 'asc' },
   });

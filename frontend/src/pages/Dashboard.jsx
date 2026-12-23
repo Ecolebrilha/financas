@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAppData } from '../context/AppDataContext';
 import { useToast } from '../context/ToastContext';
+import { useDeleteExpense } from '../hooks/useDeleteExpense';
+import { useDeleteIncome } from '../hooks/useDeleteIncome';
 import Card from '../components/Card';
 import PeriodPicker from '../components/PeriodPicker';
+import AttentionCard from '../components/AttentionCard';
 import MonthOverview from '../components/MonthOverview';
 import CardWithdrawalAdvice from '../components/CardWithdrawalAdvice';
 import PersonBreakdown from '../components/PersonBreakdown';
@@ -13,13 +16,22 @@ import CardDueList from '../components/CardDueList';
 import InstallmentsList from '../components/InstallmentsList';
 import CreditLimits from '../components/CreditLimits';
 import BillsCard from '../components/BillsCard';
+import FixedItemsCard from '../components/FixedItemsCard';
 import Modal from '../components/Modal';
+import { SegmentedControl } from '../components/fields';
 import { RecurringForm } from '../components/RecurringManager';
 import { RecurringIncomeForm } from '../components/RecurringIncomeManager';
 import { IncomeForm } from '../components/IncomesManager';
 import ExpenseEditForm from '../components/ExpenseEditForm';
-import { IconEdit, IconPlus, IconTrash } from '../components/icons';
-import { currentPeriodLabel, formatCurrency, formatDate, shiftMonthKey } from '../lib/format';
+import { STATUS } from '../lib/colors';
+import { currentPeriodLabel, formatCurrency, shiftMonthKey } from '../lib/format';
+
+const TABS = [
+  { value: 'resumo', label: 'Resumo' },
+  { value: 'pessoas', label: 'Pessoas' },
+  { value: 'cartoes', label: 'Cartões' },
+  { value: 'detalhes', label: 'Detalhes' },
+];
 
 // Painéis já carregados (por período), pra trocar de mês mostrar na hora
 // o que já foi visto — e atualizar por trás. Qualquer alteração feita no
@@ -29,8 +41,26 @@ const summaryCache = new Map();
 export default function Dashboard() {
   const { paymentMethods, activePeople, reload: reloadAppData } = useAppData();
   const showToast = useToast();
-  const [month, setMonth] = useState(currentPeriodLabel());
+  const navigate = useNavigate();
+  const deleteExpense = useDeleteExpense();
+  const deleteIncome = useDeleteIncome();
+
+  // Aba e período ficam no endereço: recarregar, voltar ou mandar o link
+  // reabre exatamente onde estava.
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.some((t) => t.value === params.get('aba')) ? params.get('aba') : 'resumo';
+  const currentMonth = currentPeriodLabel();
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(params.get('mes') || '') ? params.get('mes') : currentMonth;
+
+  function go({ nextTab = tab, nextMonth = month }) {
+    const next = {};
+    if (nextTab !== 'resumo') next.aba = nextTab;
+    if (nextMonth !== currentMonth) next.mes = nextMonth;
+    setParams(next, { replace: true });
+  }
+
   const [summary, setSummary] = useState(null);
+  const [bills, setBills] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -79,9 +109,12 @@ export default function Dashboard() {
       });
   }
 
-  // Depois de qualquer alteração: o cache de todos os meses fica velho.
+  // Depois de qualquer alteração: o cache de todos os meses fica velho, mas o
+  // que está na tela continua até o novo chegar (sem piscar "Carregando").
   function load() {
+    const shown = summaryCache.get(month);
     summaryCache.clear();
+    if (shown) summaryCache.set(month, shown);
     setReloadKey((k) => k + 1);
     show(month);
     // paymentMethods (usado em "Limites de crédito") vem do AppDataContext,
@@ -92,23 +125,32 @@ export default function Dashboard() {
     reloadAppData();
   }
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => show(month), [month]);
+  useEffect(() => {
+    setBills(null);
+    show(month);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [month]);
   // Ao abrir o Painel, atualiza os limites dos cartões (podem ter mudado
-  // por lançamentos feitos em outras telas).
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => reloadAppData(), []);
+  // por lançamentos feitos em outras telas). As chaves importam: devolver a
+  // promise do reload daqui fazia o React tentar "limpar" o efeito com ela ao
+  // sair do Painel, e o app inteiro ficava em branco.
+  useEffect(() => {
+    reloadAppData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const totalPending = summary
     ? summary.cardInvoices.reduce((s, c) => s + (c.totalPending || 0) + (c.priorPendingTotal || 0), 0)
     : 0;
 
-  async function handleSaveIncome(data) {
+  // Roda uma gravação com o mesmo cuidado de sempre: trava o botão, avisa,
+  // fecha a janela e atualiza o Painel.
+  async function save(action, message, close) {
     setSaving(true);
     try {
-      await api.incomes.update(editingIncome.id, data);
-      showToast('Receita atualizada!');
-      setEditingIncome(null);
+      await action();
+      showToast(message);
+      close();
       load();
     } catch (e) {
       showToast(e.message, 'error');
@@ -117,80 +159,33 @@ export default function Dashboard() {
     }
   }
 
-  async function handleSaveExpense(data) {
-    setSaving(true);
-    try {
-      await api.expenses.update(editingExpense.id, data);
-      showToast('Gasto atualizado!');
-      setEditingExpense(null);
-      load();
-    } catch (e) {
-      showToast(e.message, 'error');
-    } finally {
-      setSaving(false);
-    }
+  async function handleDelete(remove, item, close) {
+    if (!(await remove(item))) return;
+    close();
+    load();
   }
 
-  async function handleDeleteIncome(materialized) {
-    if (!window.confirm(`Apagar "${materialized.description}" deste mês?`)) return;
-    try {
-      await api.incomes.remove(materialized.id);
-      showToast('Receita apagada.');
-      load();
-    } catch (e) {
-      showToast(e.message, 'error');
-    }
-  }
-
-  async function handleDeleteExpense(materialized) {
-    if (!window.confirm(`Apagar "${materialized.description}" deste mês?`)) return;
-    try {
-      await api.expenses.remove(materialized.id);
-      showToast('Gasto apagado.');
-      load();
-    } catch (e) {
-      showToast(e.message, 'error');
-    }
-  }
-
-  async function handleCreateRecurringIncome(data) {
-    setSaving(true);
-    try {
-      await api.recurringIncomes.create(data);
-      showToast('Receita fixa cadastrada!');
-      setCreatingRecurringIncome(false);
-      load();
-    } catch (e) {
-      showToast(e.message, 'error');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function handleCreateRecurringExpense(data) {
-    setSaving(true);
-    try {
-      await api.recurring.create(data);
-      showToast('Gasto fixo cadastrado!');
-      setCreatingRecurringExpense(false);
-      load();
-    } catch (e) {
-      showToast(e.message, 'error');
-    } finally {
-      setSaving(false);
-    }
-  }
+  const openExpenses = (filter) => navigate(`/gastos?${new URLSearchParams({ ver: 'fatura', mes: month, ...filter })}`);
 
   return (
     <div className="space-y-4">
-      <h1 className="text-xl font-bold">Painel mensal</h1>
-      <PeriodPicker month={month} onChange={setMonth} period={summary?.period} />
+      <h1 className="text-xl font-bold">Painel</h1>
+      <PeriodPicker month={month} onChange={(m) => go({ nextMonth: m })} period={summary?.period} />
+      <SegmentedControl options={TABS} value={tab} onChange={(t) => go({ nextTab: t })} />
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {error && (
+        <div className="text-center py-6 space-y-3">
+          <p className="text-sm text-criticaldk">{error}</p>
+          <button type="button" onClick={load} className="rounded-xl bg-blue-600 text-white font-semibold px-5 py-2.5">
+            Tentar de novo
+          </button>
+        </div>
+      )}
       {loading && !summary && <p className="text-muted text-center py-10">Carregando…</p>}
 
-      {summary && (
+      {summary && tab === 'resumo' && (
         <>
+          {month === currentMonth && <AttentionCard summary={summary} bills={bills} month={month} reloadKey={reloadKey} />}
           <Card>
             <MonthOverview
               expenses={summary.totals.expenses}
@@ -216,182 +211,119 @@ export default function Dashboard() {
             <CardWithdrawalAdvice data={summary.cardWithdrawal} />
           </Card>
 
-          <BillsCard month={month} reloadKey={reloadKey} />
+          <div id="contas" className="scroll-mt-4">
+            <BillsCard month={month} reloadKey={reloadKey} onLoaded={setBills} onChanged={load} />
+          </div>
+        </>
+      )}
 
-          <Card
-            title="Gasto por pessoa"
-            action={
-              <Link to="/extrato" className="text-xs font-medium" style={{ color: '#2a78d6' }}>
-                Ver extrato →
-              </Link>
-            }
-          >
-            <PersonBreakdown
-              data={summary.byPerson}
-              expenses={summary.expenses}
-              payments={summary.payments}
-              period={summary.period}
-              onChanged={load}
-            />
-          </Card>
+      {summary && tab === 'pessoas' && (
+        <Card
+          title="Quanto cada um deve"
+          action={
+            <Link to={`/extrato?mes=${month}`} className="text-sm font-medium text-accent">
+              Enviar extrato
+            </Link>
+          }
+        >
+          <PersonBreakdown
+            data={summary.byPerson}
+            expenses={summary.expenses}
+            payments={summary.payments}
+            period={summary.period}
+            onChanged={load}
+          />
+        </Card>
+      )}
 
+      {summary && tab === 'cartoes' && (
+        <>
           <Card
             title="Vencimento dos cartões"
             action={
               totalPending > 0 && (
-                <span className="text-xs font-medium" style={{ color: '#d03b3b' }}>
+                <span className="text-xs font-medium" style={{ color: STATUS.critical }}>
                   {formatCurrency(totalPending)} pendente
                 </span>
               )
             }
           >
-            <p className="text-xs text-muted -mt-2 mb-1">
-              Mostra as compras do período selecionado acima. Se ainda sobrar algo pendente de fatura(s) anteriores,
-              aparece à parte, sem misturar com o total do período. Escolha a pessoa e toque num cartão pra ver (e quitar,
-              no caso dos cartões de crédito) as compras dela.
-            </p>
+            <p className="text-xs text-muted -mt-2 mb-2">Escolha a pessoa e toque num cartão pra ver e quitar as compras dela.</p>
             <CardDueList cardInvoices={summary.cardInvoices} people={activePeople} onSettled={load} />
           </Card>
 
           <Card title="Limites de crédito">
-            <p className="text-xs text-muted -mt-2 mb-2">
-              Calculado automaticamente: fatura atual em aberto + parcelas futuras já lançadas de cada cartão.
-            </p>
+            <p className="text-xs text-muted -mt-2 mb-2">Conta a fatura em aberto e as parcelas futuras já lançadas.</p>
             <CreditLimits paymentMethods={paymentMethods} onChanged={load} />
-          </Card>
-
-          <Card title="Gasto por método de pagamento">
-            <BarListChart data={summary.byPaymentMethod} />
-          </Card>
-
-          <Card title="Gasto por categoria">
-            <BarListChart data={summary.byCategory} />
           </Card>
 
           <Card title="Parcelas em aberto">
             <p className="text-xs text-muted -mt-2 mb-1">Todas as parcelas futuras, de qualquer mês.</p>
             <InstallmentsList items={summary.openInstallments} onChanged={load} />
           </Card>
+        </>
+      )}
 
-          <Card
+      {summary && tab === 'detalhes' && (
+        <>
+          <Card title="Gasto por categoria">
+            <p className="text-xs text-muted -mt-2 mb-1">Da casa toda. Toque pra ver os gastos.</p>
+            <BarListChart data={summary.byCategory} onSelect={(c) => openExpenses({ categoria: c.id })} />
+          </Card>
+
+          <Card title="Gasto por forma de pagamento">
+            <BarListChart data={summary.byPaymentMethod} onSelect={(m) => openExpenses({ cartao: m.id })} />
+          </Card>
+
+          <FixedItemsCard
             title="Receitas fixas do mês"
-            action={
-              <button
-                type="button"
-                onClick={() => setCreatingRecurringIncome(true)}
-                className="flex items-center gap-1 text-xs font-medium text-blue-600"
-              >
-                <IconPlus width={14} height={14} /> Nova
-              </button>
-            }
-          >
-            {summary.recurringIncomes.length === 0 ? (
-              <p className="text-sm text-muted py-2">Nenhuma receita fixa lançada neste mês.</p>
-            ) : (
-              <ul className="divide-y divide-black/5 dark:divide-white/10">
-                {summary.recurringIncomes.map((i) => (
-                  <li key={i.id} className="py-2.5 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium truncate">{i.description}</p>
-                      <p className="text-xs text-muted">
-                        {i.person ? `${i.person.name} · ` : ''}
-                        {formatDate(i.date)}
-                      </p>
-                    </div>
-                    <span className="text-sm font-semibold tabular-nums shrink-0" style={{ color: '#0ca30c' }}>
-                      {formatCurrency(i.amount)}
-                    </span>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setEditingIncome(i)}
-                        className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-ink2 dark:text-ink2dk"
-                        aria-label="Editar receita fixa"
-                      >
-                        <IconEdit width={15} height={15} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteIncome(i)}
-                        className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-critical"
-                        aria-label="Excluir receita fixa"
-                      >
-                        <IconTrash width={15} height={15} />
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
+            items={summary.recurringIncomes}
+            emptyLabel="Nenhuma receita fixa neste período."
+            describe={(i) => i.person?.name}
+            amountColor={STATUS.good}
+            onNew={() => setCreatingRecurringIncome(true)}
+            onEdit={setEditingIncome}
+          />
 
-          <Card
+          <FixedItemsCard
             title="Gastos fixos do mês"
-            action={
-              <button
-                type="button"
-                onClick={() => setCreatingRecurringExpense(true)}
-                className="flex items-center gap-1 text-xs font-medium text-blue-600"
-              >
-                <IconPlus width={14} height={14} /> Novo
-              </button>
-            }
-          >
-            {summary.recurringExpenses.length === 0 ? (
-              <p className="text-sm text-muted py-2">Nenhum gasto fixo lançado neste mês.</p>
-            ) : (
-              <ul className="divide-y divide-black/5 dark:divide-white/10">
-                {summary.recurringExpenses.map((e) => (
-                  <li key={e.id} className="py-2.5 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium truncate">{e.description}</p>
-                      <p className="text-xs text-muted">
-                        {e.person.name} · {e.paymentMethod.name} · {formatDate(e.date)}
-                      </p>
-                    </div>
-                    <span className="text-sm font-semibold tabular-nums shrink-0">{formatCurrency(e.amount)}</span>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setEditingExpense(e)}
-                        className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-ink2 dark:text-ink2dk"
-                        aria-label="Editar gasto fixo"
-                      >
-                        <IconEdit width={15} height={15} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteExpense(e)}
-                        className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-critical"
-                        aria-label="Excluir gasto fixo"
-                      >
-                        <IconTrash width={15} height={15} />
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
+            items={summary.recurringExpenses}
+            emptyLabel="Nenhum gasto fixo neste período."
+            describe={(e) => `${e.person.name} · ${e.paymentMethod.name}`}
+            onNew={() => setCreatingRecurringExpense(true)}
+            onEdit={setEditingExpense}
+          />
         </>
       )}
 
       {editingIncome && (
-        <Modal title="Editar receita deste mês" onClose={() => setEditingIncome(null)}>
-          <IncomeForm initial={editingIncome} onSubmit={handleSaveIncome} onCancel={() => setEditingIncome(null)} saving={saving} />
+        <Modal title="Receita deste mês" onClose={() => setEditingIncome(null)}>
+          <IncomeForm
+            initial={editingIncome}
+            onSubmit={(data) => save(() => api.incomes.update(editingIncome.id, data), 'Receita atualizada!', () => setEditingIncome(null))}
+            onCancel={() => setEditingIncome(null)}
+            onDelete={editingIncome.amount !== 0 ? () => handleDelete(deleteIncome, editingIncome, () => setEditingIncome(null)) : undefined}
+            saving={saving}
+          />
         </Modal>
       )}
 
       {editingExpense && (
-        <Modal title="Editar gasto deste mês" onClose={() => setEditingExpense(null)}>
-          <ExpenseEditForm expense={editingExpense} onSave={handleSaveExpense} onCancel={() => setEditingExpense(null)} saving={saving} />
+        <Modal title="Gasto deste mês" onClose={() => setEditingExpense(null)}>
+          <ExpenseEditForm
+            expense={editingExpense}
+            onSave={(data) => save(() => api.expenses.update(editingExpense.id, data), 'Gasto atualizado!', () => setEditingExpense(null))}
+            onCancel={() => setEditingExpense(null)}
+            onDelete={editingExpense.amount !== 0 ? () => handleDelete(deleteExpense, editingExpense, () => setEditingExpense(null)) : undefined}
+            saving={saving}
+          />
         </Modal>
       )}
 
       {creatingRecurringIncome && (
         <Modal title="Nova receita fixa" onClose={() => setCreatingRecurringIncome(false)}>
           <RecurringIncomeForm
-            onSubmit={handleCreateRecurringIncome}
+            onSubmit={(data) => save(() => api.recurringIncomes.create(data), 'Receita fixa cadastrada!', () => setCreatingRecurringIncome(false))}
             onCancel={() => setCreatingRecurringIncome(false)}
             saving={saving}
           />
@@ -401,7 +333,7 @@ export default function Dashboard() {
       {creatingRecurringExpense && (
         <Modal title="Novo gasto fixo" onClose={() => setCreatingRecurringExpense(false)}>
           <RecurringForm
-            onSubmit={handleCreateRecurringExpense}
+            onSubmit={(data) => save(() => api.recurring.create(data), 'Gasto fixo cadastrado!', () => setCreatingRecurringExpense(false))}
             onCancel={() => setCreatingRecurringExpense(false)}
             saving={saving}
           />

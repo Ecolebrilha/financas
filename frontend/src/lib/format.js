@@ -4,9 +4,10 @@ export function formatCurrency(value) {
 
 export function formatCurrencyCompact(value) {
   const abs = Math.abs(value || 0);
-  if (abs >= 1_000_000) return `R$ ${(value / 1_000_000).toFixed(1)}M`;
-  if (abs >= 1_000) return `R$ ${(value / 1_000).toFixed(1)}K`;
-  return formatCurrency(value);
+  const short = (n) => new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(n);
+  if (abs >= 1_000_000) return `${short(value / 1_000_000)} mi`;
+  if (abs >= 1_000) return `${short(value / 1_000)} mil`;
+  return short(Math.round(value || 0));
 }
 
 // "2026-08" -> "Agosto de 2026"
@@ -40,6 +41,51 @@ export function toInputDate(isoOrDate) {
   return date.toISOString().slice(0, 10);
 }
 
+// Hoje no relógio do aparelho ("YYYY-MM-DD"), com deslocamento opcional em
+// dias. toInputDate(new Date()) usa UTC: das 21h em diante, no Brasil, já
+// devolve o dia seguinte.
+export function todayInput(offsetDays = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// "25,90", "1.234,56", "25.9", "R$ 40" -> número (ou null se não der pra
+// entender). Com vírgula, ponto é separador de milhar; sem vírgula, um ponto
+// seguido de 3 dígitos também é ("1.500" = mil e quinhentos).
+export function parseMoney(text) {
+  let t = String(text ?? '').replace(/r\$|\s/gi, '').replace('−', '-');
+  if (!t) return null;
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+  if (!/^-?(\d+\.?\d*|\.\d+)$/.test(t)) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? Math.round((n + Number.EPSILON) * 100) / 100 : null;
+}
+
+// 1234.5 -> "1.234,50" (sem o R$, pra dentro dos campos de valor)
+export function formatMoneyInput(value) {
+  return new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+}
+
+// Texto sem acento e em minúsculas, pra comparar busca ("acai" acha "Açaí").
+export function normalizeText(s) {
+  return String(s ?? '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+// "2026-12-23" (ou ISO) -> "Hoje", "Ontem" ou "seg, 21 de dez"
+export function formatDayHeading(isoOrDate) {
+  const key = toInputDate(isoOrDate);
+  if (key === todayInput()) return 'Hoje';
+  if (key === todayInput(-1)) return 'Ontem';
+  return new Intl.DateTimeFormat('pt-BR', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
+    .format(new Date(`${key}T00:00:00.000Z`))
+    .replace(/\./g, '');
+}
+
 // Date -> "YYYY-MM" (pra inputs type=month, sempre em UTC)
 export function toInputMonth(isoOrDate) {
   const date = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
@@ -51,14 +97,14 @@ export function currentMonthKey() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-// "Hoje" em termos de período de fatura (dia 11 a dia 10, em UTC — mesma
-// regra do backend em dates.js/periodLabelForDate), pra abrir o Painel
+// "Hoje" em termos de período de fatura (dia 11 a dia 10, no relógio do
+// aparelho — mesma regra do backend, que usa o horário do Brasil), pra abrir o Painel
 // sempre na fatura que está em aberto, não na que já fechou.
 export function currentPeriodLabel(cutoffDay = 10) {
   const d = new Date();
-  const year = d.getUTCFullYear();
-  const monthIndex = d.getUTCMonth();
-  const day = d.getUTCDate();
+  const year = d.getFullYear();
+  const monthIndex = d.getMonth();
+  const day = d.getDate();
   if (day <= cutoffDay) {
     return `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
   }

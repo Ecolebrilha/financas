@@ -1,7 +1,7 @@
 const express = require('express');
 const prisma = require('../db');
 const { materializeRecurringForMonth } = require('../utils/recurring');
-const { startOfMonth, clampDay } = require('../utils/dates');
+const { startOfMonth, clampDay, localNow } = require('../utils/dates');
 
 const router = express.Router();
 const INCLUDE = { person: true, paymentMethod: true, category: true };
@@ -12,9 +12,9 @@ const INCLUDE = { person: true, paymentMethod: true, category: true };
 // em diante; meses passados ficam como histórico, sem reescrever) pra
 // refletir o template na hora.
 async function syncMaterializedFromTemplate(template) {
-  const now = new Date();
+  const now = localNow();
   const monthStart = startOfMonth(now.getUTCFullYear(), now.getUTCMonth());
-  const rows = await prisma.expense.findMany({ where: { recurringTemplateId: template.id, date: { gte: monthStart } } });
+  const rows = await prisma.expense.findMany({ where: { recurringTemplateId: template.id, date: { gte: monthStart }, amount: { not: 0 } } });
   for (const row of rows) {
     const year = row.date.getUTCFullYear();
     const monthIndex = row.date.getUTCMonth();
@@ -92,7 +92,7 @@ router.delete('/:id', async (req, res) => {
     // "Pausar" tira o lançamento de vista a partir de agora — não só
     // impede meses futuros ainda não gerados, também remove o deste mês
     // que já tinha sido materializado antes de pausar.
-    const now = new Date();
+    const now = localNow();
     const monthStart = startOfMonth(now.getUTCFullYear(), now.getUTCMonth());
     await prisma.expense.deleteMany({ where: { recurringTemplateId: item.id, date: { gte: monthStart } } });
     res.json(item);

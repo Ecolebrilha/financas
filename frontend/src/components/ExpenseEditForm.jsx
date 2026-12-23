@@ -1,11 +1,17 @@
 import { useState } from 'react';
 import { useAppData } from '../context/AppDataContext';
-import { TextField, NumberField, DateField, MonthField, TextAreaField, SelectField, PrimaryButton } from './fields';
+import { TextField, NumberField, MoneyField, DateField, MonthField, TextAreaField, SelectField, PrimaryButton } from './fields';
 import PersonPicker from './PersonPicker';
 import { toInputDate, toInputMonth } from '../lib/format';
+import { invoiceHint } from '../lib/invoice';
 
-export default function ExpenseEditForm({ expense, onSave, onCancel, saving }) {
-  const { activePeople, activeCategories, activePaymentMethods, paymentMethods } = useAppData();
+// Itens ativos + o atual do gasto, mesmo que ele tenha sido inativado
+// depois (senão o select mostraria outro nome no lugar).
+const withCurrent = (all, id) => all.filter((x) => x.active || x.id === id);
+
+export default function ExpenseEditForm({ expense, onSave, onCancel, onDelete, saving }) {
+  const { people, categories, paymentMethods } = useAppData();
+  const initialBilling = expense.billingDate ? toInputMonth(expense.billingDate) : '';
   const [form, setForm] = useState({
     description: expense.description,
     amount: String(Math.abs(expense.amount)),
@@ -17,17 +23,21 @@ export default function ExpenseEditForm({ expense, onSave, onCancel, saving }) {
     notes: expense.notes || '',
     installmentNumber: expense.installmentNumber || '',
     installmentTotal: expense.installmentTotal || '',
-    billingDate: expense.billingDate ? toInputMonth(expense.billingDate) : '',
+    billingDate: initialBilling,
     unpaid: !!expense.unpaid,
     payrollDeducted: !!expense.payrollDeducted,
   });
+  // O que é raro fica recolhido, a não ser que este gasto já use algo dali.
+  const [showMore, setShowMore] = useState(
+    !!(expense.billingDate || expense.notes || expense.unpaid || expense.payrollDeducted || expense.amount < 0),
+  );
 
   // Só Pix/Débito faz sentido como "ainda não paguei" (cartão já vira fatura,
   // Flash já saiu do saldo na hora). Também só manda o campo se o objeto
   // editado veio com ele — algumas listas montam o gasto sem esse campo, e
   // mandar false por padrão desmarcaria sem querer.
-  const selectedType = paymentMethods.find((pm) => pm.id === form.paymentMethodId)?.type;
-  const canMarkUnpaid = selectedType === 'PIX' || selectedType === 'DEBIT_CARD';
+  const selectedMethod = paymentMethods.find((pm) => pm.id === form.paymentMethodId);
+  const canMarkUnpaid = selectedMethod?.type === 'PIX' || selectedMethod?.type === 'DEBIT_CARD';
 
   const set = (field) => (e) => {
     const value = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
@@ -47,7 +57,9 @@ export default function ExpenseEditForm({ expense, onSave, onCancel, saving }) {
       notes: form.notes || null,
       installmentNumber: form.installmentNumber ? Number(form.installmentNumber) : null,
       installmentTotal: form.installmentTotal ? Number(form.installmentTotal) : null,
-      billingDate: form.billingDate ? `${form.billingDate}-01` : null,
+      // Só manda se mudou: o mês não guarda o dia, e nos cartões que vencem 1
+      // mês após a compra (ex: Renner) reenviar trocaria o vencimento pro dia 1.
+      ...(form.billingDate !== initialBilling ? { billingDate: form.billingDate ? `${form.billingDate}-01` : null } : {}),
       ...(expense.unpaid !== undefined ? { unpaid: canMarkUnpaid && form.unpaid } : {}),
       ...(expense.payrollDeducted !== undefined ? { payrollDeducted: form.payrollDeducted } : {}),
     });
@@ -57,60 +69,77 @@ export default function ExpenseEditForm({ expense, onSave, onCancel, saving }) {
     <form onSubmit={handleSubmit} className="space-y-3">
       <TextField label="Descrição" value={form.description} onChange={set('description')} required />
       <div className="grid grid-cols-2 gap-3">
-        <NumberField label="Valor (R$)" min="0.01" value={form.amount} onChange={set('amount')} required />
+        <MoneyField label="Valor" min="0.01" value={form.amount} onChange={set('amount')} required />
         <DateField label="Data" value={form.date} onChange={set('date')} required />
       </div>
-      <label className="flex items-center gap-2 text-sm text-ink2 dark:text-ink2dk">
-        <input type="checkbox" checked={form.isRefund} onChange={set('isRefund')} className="h-4 w-4" />
-        É um estorno (desconta da fatura em vez de somar)
-      </label>
-      <PersonPicker people={activePeople} value={form.personId} onChange={(id) => setForm((f) => ({ ...f, personId: id }))} />
-      <SelectField label="Método de pagamento" value={form.paymentMethodId} onChange={set('paymentMethodId')} required>
-        {activePaymentMethods.map((pm) => (
-          <option key={pm.id} value={pm.id}>
-            {pm.name}
-          </option>
-        ))}
-      </SelectField>
+      <PersonPicker
+        people={withCurrent(people, expense.personId)}
+        value={form.personId}
+        onChange={(id) => setForm((f) => ({ ...f, personId: id }))}
+      />
+      <div>
+        <SelectField label="Pago com" value={form.paymentMethodId} onChange={set('paymentMethodId')} required>
+          {withCurrent(paymentMethods, expense.paymentMethodId).map((pm) => (
+            <option key={pm.id} value={pm.id}>
+              {pm.name}
+            </option>
+          ))}
+        </SelectField>
+        <p className="text-xs text-muted mt-1">{invoiceHint(selectedMethod, form.date, form.billingDate)}</p>
+      </div>
       <SelectField label="Categoria" value={form.categoryId} onChange={set('categoryId')} required>
-        {activeCategories.map((c) => (
+        {withCurrent(categories, expense.categoryId).map((c) => (
           <option key={c.id} value={c.id}>
+            {c.icon ? `${c.icon} ` : ''}
             {c.name}
           </option>
         ))}
       </SelectField>
       {expense.installmentGroupId && (
-        <div className="grid grid-cols-2 gap-3">
-          <NumberField label="Parcela atual" min="1" step="1" value={form.installmentNumber} onChange={set('installmentNumber')} />
-          <NumberField label="Total de parcelas" min="1" step="1" value={form.installmentTotal} onChange={set('installmentTotal')} />
+        <div>
+          <div className="grid grid-cols-2 gap-3">
+            <NumberField label="Parcela atual" min="1" step="1" value={form.installmentNumber} onChange={set('installmentNumber')} />
+            <NumberField label="Total de parcelas" min="1" step="1" value={form.installmentTotal} onChange={set('installmentTotal')} />
+          </div>
+          <p className="text-xs text-muted mt-1">O que você mudar aqui vale só pra esta parcela.</p>
         </div>
       )}
-      <div>
-        <MonthField label="Fatura prevista para (opcional)" value={form.billingDate} onChange={set('billingDate')} />
-        <p className="text-xs text-muted mt-1">
-          Só preencha se a cobrança real vai cair num mês bem diferente da data da compra (ex: comprou hoje mas a fatura só
-          vem em dezembro). Deixe em branco pra usar a data da compra normalmente.
-        </p>
-      </div>
-      {canMarkUnpaid && expense.unpaid !== undefined && (
-        <label className="flex items-start gap-2 text-sm text-ink2 dark:text-ink2dk">
-          <input type="checkbox" checked={form.unpaid} onChange={set('unpaid')} className="h-4 w-4 mt-0.5" />
-          <span>
-            Ainda não paguei esse valor — preciso separar o dinheiro
-            <span className="block text-xs text-muted">Aparece na aba Caixa até você marcar como pago.</span>
-          </span>
-        </label>
+
+      <button type="button" onClick={() => setShowMore((v) => !v)} aria-expanded={showMore} className="text-sm font-medium text-accent py-1">
+        {showMore ? 'Menos opções' : 'Mais opções (observação, fatura, estorno…)'}
+      </button>
+      {showMore && (
+        <div className="space-y-3">
+          <TextAreaField label="Observações" value={form.notes} onChange={set('notes')} />
+          <div>
+            <MonthField label="Fatura prevista para" value={form.billingDate} onChange={set('billingDate')} />
+            <p className="text-xs text-muted mt-1">Só se a cobrança for cair num mês bem diferente da compra.</p>
+          </div>
+          <label className="flex items-start gap-2 text-sm text-ink2 dark:text-ink2dk">
+            <input type="checkbox" checked={form.isRefund} onChange={set('isRefund')} className="h-4 w-4 mt-0.5" />
+            É um estorno (desconta da fatura em vez de somar)
+          </label>
+          {canMarkUnpaid && expense.unpaid !== undefined && (
+            <label className="flex items-start gap-2 text-sm text-ink2 dark:text-ink2dk">
+              <input type="checkbox" checked={form.unpaid} onChange={set('unpaid')} className="h-4 w-4 mt-0.5" />
+              <span>
+                Ainda não paguei esse valor
+                <span className="block text-xs text-muted">Fica separado na Caixa até você marcar como pago.</span>
+              </span>
+            </label>
+          )}
+          {expense.payrollDeducted !== undefined && (
+            <label className="flex items-start gap-2 text-sm text-ink2 dark:text-ink2dk">
+              <input type="checkbox" checked={form.payrollDeducted} onChange={set('payrollDeducted')} className="h-4 w-4 mt-0.5" />
+              <span>
+                Descontado em folha (ex: consignado)
+                <span className="block text-xs text-muted">Continua listado, mas não é dívida e não entra em nenhum total.</span>
+              </span>
+            </label>
+          )}
+        </div>
       )}
-      {expense.payrollDeducted !== undefined && (
-        <label className="flex items-start gap-2 text-sm text-ink2 dark:text-ink2dk">
-          <input type="checkbox" checked={form.payrollDeducted} onChange={set('payrollDeducted')} className="h-4 w-4 mt-0.5" />
-          <span>
-            Descontado em folha (ex: consignado)
-            <span className="block text-xs text-muted">Continua listado, mas não é dívida e não entra em nenhum total.</span>
-          </span>
-        </label>
-      )}
-      <TextAreaField label="Observações" value={form.notes} onChange={set('notes')} />
+
       <div className="flex gap-2 pt-1">
         <button type="button" onClick={onCancel} className="flex-1 rounded-xl border border-black/10 dark:border-white/15 py-3 font-medium">
           Cancelar
@@ -119,6 +148,11 @@ export default function ExpenseEditForm({ expense, onSave, onCancel, saving }) {
           {saving ? 'Salvando…' : 'Salvar'}
         </PrimaryButton>
       </div>
+      {onDelete && (
+        <button type="button" onClick={onDelete} className="w-full py-2 text-sm font-medium text-criticaldk">
+          {expense.recurringTemplateId ? 'Pular este gasto neste mês' : 'Apagar este gasto'}
+        </button>
+      )}
     </form>
   );
 }

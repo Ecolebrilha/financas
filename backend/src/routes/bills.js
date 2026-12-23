@@ -1,6 +1,6 @@
 const express = require('express');
 const prisma = require('../db');
-const { periodLabelForDate } = require('../utils/dates');
+const { periodLabelForDate, localNow } = require('../utils/dates');
 const { getBills } = require('../utils/bills');
 const { getCardInvoices } = require('../utils/cards');
 const { clearCache } = require('../utils/cache');
@@ -27,7 +27,7 @@ async function syncSettled(month, paymentMethodId, stamp) {
 const router = express.Router();
 
 router.get('/', async (req, res) => {
-  res.json(await getBills(req.query.month || periodLabelForDate(new Date())));
+  res.json(await getBills(req.query.month || periodLabelForDate(localNow())));
 });
 
 // Registra um pagamento de fatura. Sem `amount` = quita o que falta.

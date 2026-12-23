@@ -15,6 +15,12 @@ const RANGE_OPTIONS = [
 
 const TOP_CATEGORIES = 6;
 
+const TOOLTIP_STYLE = {
+  contentStyle: { borderRadius: 12, border: '1px solid #3a4268', backgroundColor: '#0e1220', fontSize: 13 },
+  labelStyle: { color: CHART_INK.primary, fontWeight: 600 },
+  cursor: { stroke: '#3a4268', fill: 'rgba(255,255,255,0.05)' },
+};
+
 export default function History() {
   const showToast = useToast();
   const [months, setMonths] = useState('12');
@@ -26,7 +32,12 @@ export default function History() {
     setLoading(true);
     api.summary
       .history(months)
-      .then(setHistory)
+      // Tira os meses vazios do começo (antes do primeiro lançamento), que só
+      // espremiam o gráfico.
+      .then((rows) => {
+        const first = rows.findIndex((h) => h.totalExpenses || h.totalIncome);
+        setHistory(first > 0 ? rows.slice(first) : rows);
+      })
       .catch((e) => showToast(e.message, 'error'))
       .finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -76,11 +87,11 @@ export default function History() {
           <Card title="Gastos x Receitas por mês">
             <div style={{ width: '100%', height: 240 }}>
               <ResponsiveContainer>
-                <LineChart data={totalsData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+                <LineChart data={totalsData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                   <CartesianGrid stroke={gridColor} strokeDasharray="0" vertical={false} />
                   <XAxis dataKey="month" tick={{ fill: tickColor, fontSize: 12 }} axisLine={{ stroke: gridColor }} tickLine={false} />
-                  <YAxis tick={{ fill: tickColor, fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={formatCurrencyCompact} width={64} />
-                  <Tooltip formatter={(v) => formatCurrency(v)} contentStyle={{ borderRadius: 12, border: 'none', fontSize: 13 }} />
+                  <YAxis tick={{ fill: tickColor, fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={formatCurrencyCompact} width={52} />
+                  <Tooltip formatter={(v) => formatCurrency(v)} {...TOOLTIP_STYLE} />
                   <Legend wrapperStyle={{ fontSize: 12, color: inkColor }} />
                   <Line type="monotone" dataKey="Gastos" stroke={categoricalColor(7, dark)} strokeWidth={2} dot={{ r: 3 }} />
                   <Line type="monotone" dataKey="Receitas" stroke={categoricalColor(2, dark)} strokeWidth={2} dot={{ r: 3 }} />
@@ -92,11 +103,11 @@ export default function History() {
           <Card title="Gastos por categoria (top 6)">
             <div style={{ width: '100%', height: 260 }}>
               <ResponsiveContainer>
-                <BarChart data={categoryData} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
+                <BarChart data={categoryData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                   <CartesianGrid stroke={gridColor} strokeDasharray="0" vertical={false} />
                   <XAxis dataKey="month" tick={{ fill: tickColor, fontSize: 12 }} axisLine={{ stroke: gridColor }} tickLine={false} />
-                  <YAxis tick={{ fill: tickColor, fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={formatCurrencyCompact} width={64} />
-                  <Tooltip formatter={(v) => formatCurrency(v)} contentStyle={{ borderRadius: 12, border: 'none', fontSize: 13 }} />
+                  <YAxis tick={{ fill: tickColor, fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={formatCurrencyCompact} width={52} />
+                  <Tooltip formatter={(v) => formatCurrency(v)} {...TOOLTIP_STYLE} />
                   <Legend wrapperStyle={{ fontSize: 11, color: inkColor }} />
                   {topCategoryNames.map((name, i) => (
                     <Bar key={name} dataKey={name} stackId="cat" fill={categoricalColor(i, dark)} radius={i === topCategoryNames.length - 1 ? [4, 4, 0, 0] : 0} />

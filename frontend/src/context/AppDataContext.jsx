@@ -3,15 +3,40 @@ import { api } from '../api/client';
 
 const AppDataContext = createContext(null);
 
+// Última lista de pessoas/categorias/cartões, guardada no aparelho: o app
+// abre já pronto pra lançar, mesmo com o servidor ainda acordando, e
+// atualiza por trás quando a resposta chega.
+const CACHE_KEY = 'financas_app_data_v1';
+
+function readCache() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CACHE_KEY));
+    if (saved && ['people', 'categories', 'paymentMethods'].every((k) => Array.isArray(saved[k]))) return saved;
+  } catch {
+    // sem localStorage ou conteúdo inválido: carrega do servidor
+  }
+  return null;
+}
+
+function writeCache(data) {
+  try {
+    if (data) localStorage.setItem(CACHE_KEY, JSON.stringify(data));
+    else localStorage.removeItem(CACHE_KEY);
+  } catch {
+    // aba anônima etc: só não lembra entre visitas
+  }
+}
+
 export function AppDataProvider({ children }) {
-  const [people, setPeople] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [paymentMethods, setPaymentMethods] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [initial] = useState(readCache);
+  const [people, setPeople] = useState(initial?.people || []);
+  const [categories, setCategories] = useState(initial?.categories || []);
+  const [paymentMethods, setPaymentMethods] = useState(initial?.paymentMethods || []);
+  // Só a primeira carga (sem nada guardado) segura a tela.
+  const [loading, setLoading] = useState(!initial);
   const [error, setError] = useState(null);
 
   const reload = useCallback(async () => {
-    setLoading(true);
     setError(null);
     try {
       const [p, c, pm] = await Promise.all([
@@ -22,6 +47,7 @@ export function AppDataProvider({ children }) {
       setPeople(p);
       setCategories(c);
       setPaymentMethods(pm);
+      writeCache({ people: p, categories: c, paymentMethods: pm });
     } catch (e) {
       setError(e.message);
     } finally {
@@ -31,6 +57,9 @@ export function AppDataProvider({ children }) {
 
   useEffect(() => {
     reload();
+    const forget = () => writeCache(null);
+    window.addEventListener('financas:unauthorized', forget);
+    return () => window.removeEventListener('financas:unauthorized', forget);
   }, [reload]);
 
   const value = useMemo(

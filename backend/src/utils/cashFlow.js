@@ -1,5 +1,5 @@
 const prisma = require('../db');
-const { periodLabelForDate } = require('./dates');
+const { periodLabelForDate, localNow } = require('./dates');
 const { round2, sum } = require('./aggregate');
 const { getCardInvoices } = require('./cards');
 const { getPeriodData, buildWithdrawalAdvice } = require('./periodData');
@@ -29,11 +29,11 @@ function toItem(e) {
 // ainda vai entrar e o que ainda vai sair até o fim do período, e no fim
 // quanto sobra ou falta (com a sugestão de saque quando falta).
 function getCashOverview() {
-  return cached(`cash:${periodLabelForDate(new Date())}`, computeCashOverview);
+  return cached(`cash:${periodLabelForDate(localNow())}`, computeCashOverview);
 }
 
 async function computeCashOverview() {
-  const now = new Date();
+  const now = localNow();
   const todayKey = periodLabelForDate(now);
 
   const [data, position, unpaidRows, cardInvoices] = await Promise.all([

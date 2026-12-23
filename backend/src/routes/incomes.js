@@ -77,6 +77,13 @@ router.put('/:id', async (req, res) => {
 
 router.delete('/:id', async (req, res) => {
   try {
+    const income = await prisma.income.findUnique({ where: { id: req.params.id }, include: { recurringIncome: true } });
+    // Receita fixa com o molde ativo seria gerada de novo: zera em vez de
+    // apagar (mesma regra dos gastos fixos em routes/expenses.js).
+    if (income?.recurringIncome?.active) {
+      await prisma.income.update({ where: { id: income.id }, data: { amount: 0 } });
+      return res.status(204).end();
+    }
     await prisma.income.delete({ where: { id: req.params.id } });
     res.status(204).end();
   } catch (e) {
