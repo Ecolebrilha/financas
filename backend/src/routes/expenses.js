@@ -4,7 +4,7 @@ const { createExpenseWithInstallments, purchaseDateUpdates } = require('../utils
 const { billingDateWhere, effectiveDate, matchesInvoicePeriod } = require('../utils/billing');
 const { materializePeriod } = require('../utils/materialize');
 const { getExpenseSuggestions } = require('../utils/suggestions');
-const { addMonths } = require('../utils/dates');
+const { addMonths, monthsBetween } = require('../utils/dates');
 
 const router = express.Router();
 const INCLUDE = { person: true, paymentMethod: true, category: true };
@@ -175,7 +175,11 @@ router.put('/:id', async (req, res) => {
     const paymentMethod = await prisma.paymentMethod.findUnique({ where: { id: paymentMethodId } });
     if (paymentMethod?.dueDateFollowsPurchase) {
       if (!existing.installmentGroupId) {
-        data.billingDate = addMonths(data.date ?? existing.date, 1);
+        // Mantém a distância em meses que a compra já tinha: uma parcela solta
+        // (ex: 3/5) ou uma fatura escolhida à mão não volta pro mês seguinte
+        // à compra só porque o gasto foi editado.
+        const months = existing.paymentMethod.dueDateFollowsPurchase ? monthsBetween(existing.date, effectiveDate(existing)) : 1;
+        data.billingDate = addMonths(data.date ?? existing.date, Math.max(months, 1));
       } else if (!existing.paymentMethod.dueDateFollowsPurchase) {
         // Parcela: a data é a da compra, igual em todas, então o mês sai da
         // fatura em que ela já está — e só quando o cartão mudou de tipo.

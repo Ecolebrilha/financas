@@ -81,7 +81,9 @@ router.get('/', async (req, res) => {
   const billByCard = new Map((bills.cards || []).map((b) => [b.id, b]));
   const cardInvoices = invoices.map((c) => {
     const b = billByCard.get(c.paymentMethod.id);
-    return { ...c, bill: b ? { total: b.total, paid: b.paid, remaining: b.remaining, paidAt: b.paidAt, lateDays: b.lateDays } : null };
+    const pick = (x) => (x ? { total: x.total, paid: x.paid, remaining: x.remaining, paidAt: x.paidAt, lateDays: x.lateDays } : null);
+    const dues = c.dues.map((d) => ({ ...d, bill: pick(b?.dues.find((x) => x.dueDate.getTime() === d.dueDate.getTime())) }));
+    return { ...c, dues, bill: pick(b) };
   });
 
   // Pra período futuro, o que passa de um mês pro outro não é o saldo por

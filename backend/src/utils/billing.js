@@ -16,7 +16,7 @@ function effectiveDate(expense) {
   return expense.billingDate || expense.date;
 }
 
-const { monthKey, nextDueDate, PRIMARY_CYCLE_DAY } = require('./dates');
+const { monthKey, nextDueDate, clampDay, PRIMARY_CYCLE_DAY } = require('./dates');
 
 // Rótulo de período de fatura ("YYYY-MM") de uma data de vencimento
 // efetiva, dado o método de pagamento. Dois modos:
@@ -52,10 +52,24 @@ function matchesInvoicePeriod(expense, monthParam, primaryCutoff = PRIMARY_CYCLE
   return invoicePeriodLabelForExpense(expense, primaryCutoff) === monthParam;
 }
 
+// Dia em que um Expense vence de fato. Em cartão `dueDateFollowsPurchase` é
+// sempre o dia da compra, no mês da fatura: a billingDate só garante o mês,
+// porque a "fatura prevista" escolhida no app é gravada no dia 1.
+function dueDateFor(expense, paymentMethod) {
+  if (!paymentMethod?.dueDateFollowsPurchase) {
+    return nextDueDate(effectiveDate(expense), paymentMethod?.dueDay || PRIMARY_CYCLE_DAY);
+  }
+  const due = new Date(effectiveDate(expense));
+  const year = due.getUTCFullYear();
+  const monthIndex = due.getUTCMonth();
+  return new Date(Date.UTC(year, monthIndex, clampDay(year, monthIndex, new Date(expense.date).getUTCDate())));
+}
+
 module.exports = {
   billingDateWhere,
   effectiveDate,
   periodLabelFor,
+  dueDateFor,
   invoicePeriodLabelForExpense,
   matchesInvoicePeriod,
 };

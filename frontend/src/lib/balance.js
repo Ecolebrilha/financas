@@ -1,4 +1,4 @@
-import { formatCurrency, formatDate, formatDateShort } from './format';
+import { formatCurrency, formatDate, formatDateShort, formatDueDates } from './format';
 
 const IMMEDIATE_TYPES = ['PIX', 'DEBIT_CARD', 'VOUCHER'];
 const RECEIVABLE_TYPES = ['PIX', 'VOUCHER'];
@@ -92,7 +92,7 @@ export function currentBalance(cash, expenses) {
     return {
       key: c.id,
       label: c.name,
-      hint: `sua parte, vence ${formatDateShort(c.dueDate)}`,
+      hint: `sua parte, vence ${formatDueDates(c)}`,
       amount: total(items),
       items: items.map((i) => toItem(i)),
     };

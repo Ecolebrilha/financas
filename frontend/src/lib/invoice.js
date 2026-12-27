@@ -9,9 +9,10 @@ function invoiceDue(method, date, billingDate) {
   const [y, m, d] = (billingDate || date).split('-').map(Number);
   let due;
   if (method?.dueDateFollowsPurchase) {
-    const shift = billingDate ? 0 : 1;
-    const first = new Date(Date.UTC(y, m - 1 + shift, 1));
-    due = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), clampDay(first.getUTCFullYear(), first.getUTCMonth(), d)));
+    // Vence sempre no dia da compra; a data de cobrança só diz o mês.
+    const purchaseDay = Number(date.slice(8, 10));
+    const first = new Date(Date.UTC(y, m - 1 + (billingDate ? 0 : 1), 1));
+    due = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), clampDay(first.getUTCFullYear(), first.getUTCMonth(), purchaseDay)));
   } else {
     const dueDay = method?.dueDay || 10;
     const shift = d <= clampDay(y, m - 1, dueDay) ? 0 : 1;

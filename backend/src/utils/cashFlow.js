@@ -128,6 +128,7 @@ async function computeCashOverview() {
         id: c.paymentMethod.id,
         name: c.paymentMethod.name,
         dueDate: c.nextDueDate,
+        dueDates: c.dues.map((d) => d.dueDate),
         own,
         invoiceTotal: c.openInvoiceTotal,
         items: (c.byPerson.find((b) => b.person.isSelf)?.items ?? [])

@@ -5,7 +5,7 @@ const { getBills } = require('../utils/bills');
 const { getCardInvoices } = require('../utils/cards');
 const { clearCache } = require('../utils/cache');
 
-// Quando a fatura (ou a parte de uma pessoa nela) fica toda paga, marca as
+// Quando a fatura (ou a parte de uma pessoa, ou um dos vencimentos) fica paga, marca as
 // compras correspondentes como quitadas no Vencimento dos cartões. Usa o
 // horário do pagamento como settledAt, pra desfazer só essas se o
 // pagamento for apagado.
@@ -16,8 +16,13 @@ async function syncSettled(month, paymentMethodId, stamp) {
   if (!card) return;
   const paidPeople = new Set(card.people.filter((p) => p.remaining <= 0.009).map((p) => p.personId));
   const invoice = (await getCardInvoices(month)).find((c) => c.paymentMethod.id === paymentMethodId);
-  const ids = (invoice?.byPerson || [])
-    .filter((b) => paidPeople.has(b.person.id))
+  const isPaid = (due, personId) =>
+    paidPeople.has(personId) ||
+    card.dues.some(
+      (d) => d.dueDate.getTime() === due.dueDate.getTime() && d.people.some((p) => p.personId === personId && p.remaining <= 0.009),
+    );
+  const ids = (invoice?.dues || [])
+    .flatMap((due) => due.byPerson.filter((b) => isPaid(due, b.person.id)))
     .flatMap((b) => b.items)
     .filter((i) => !i.settledAt && !i.payrollDeducted)
     .map((i) => i.id);

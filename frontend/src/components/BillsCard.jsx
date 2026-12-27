@@ -6,7 +6,7 @@ import Card from './Card';
 import Modal from './Modal';
 import { DateField, MoneyField, PrimaryButton, SelectField, TextField } from './fields';
 import { STATUS } from '../lib/colors';
-import { formatCurrency, formatDate, formatDateShort, lateText, toInputDate, todayInput } from '../lib/format';
+import { formatCurrency, formatDate, formatDateShort, formatDueDates, lateText, toInputDate, todayInput } from '../lib/format';
 
 // Contas do mês: as faturas que vencem no período, o que já foi pago ao
 // banco/loja e o que falta, de quem é cada parte, e quanto disso os
@@ -41,6 +41,7 @@ function BillModal({ bill, month, onClose, onChanged }) {
   const [personId, setPersonId] = useState('');
   const [date, setDate] = useState(todayInput());
   const [notes, setNotes] = useState('');
+  const openDues = (bill.dues || []).filter((d) => d.remaining > 0);
 
   async function pay(payload, message) {
     setSaving(true);
@@ -75,7 +76,11 @@ function BillModal({ bill, month, onClose, onChanged }) {
 
   return (
     <Modal title={bill.name} onClose={onClose}>
-      <p className="text-xs text-muted mb-3">Vence em {formatDate(bill.dueDate)}.</p>
+      <p className="text-xs text-muted mb-3">
+        {bill.dues?.length > 1
+          ? `Vence em ${bill.dues.map((d) => `${formatDateShort(d.dueDate)} (${d.remaining > 0 ? `falta ${formatCurrency(d.remaining)}` : 'pago'})`).join(' e ')}.`
+          : `Vence em ${formatDate(bill.dueDate)}.`}
+      </p>
       <div className="grid grid-cols-3 gap-2 mb-4">
         <Tile label="Fatura" value={formatCurrency(bill.total)} />
         <Tile label="Já pago" value={formatCurrency(bill.paid)} color={bill.paid > 0 ? STATUS.good : undefined} />
@@ -140,6 +145,16 @@ function BillModal({ bill, month, onClose, onChanged }) {
           >
             Paguei tudo que falta ({formatCurrency(bill.remaining)})
           </PrimaryButton>
+          {openDues.length > 1 && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => pay({ amount: openDues[0].remaining, date }, `${bill.name}: vencimento de ${formatDateShort(openDues[0].dueDate)} pago.`)}
+              className="w-full rounded-xl border border-black/10 dark:border-white/15 py-3 text-sm font-semibold disabled:opacity-50"
+            >
+              Paguei só a de {formatDateShort(openDues[0].dueDate)} ({formatCurrency(openDues[0].remaining)})
+            </button>
+          )}
 
           <form
             className="space-y-3 rounded-xl border border-black/10 dark:border-white/10 p-3"
@@ -262,7 +277,7 @@ export default function BillsCard({ month, reloadKey, onLoaded, onChanged }) {
                 <div className="min-w-0">
                   <p className="text-sm font-medium truncate">{c.name}</p>
                   <p className="text-xs text-muted">
-                    vence {formatDateShort(c.dueDate)} · fatura {formatCurrency(c.total)}
+                    vence {formatDueDates(c)} · fatura {formatCurrency(c.total)}
                     {c.paid > 0 && c.remaining > 0 && ` · pago ${formatCurrency(c.paid)}`}
                     {c.paidAt && c.remaining <= 0 && ` · paga em ${formatDateShort(c.paidAt)}`}
                   </p>
