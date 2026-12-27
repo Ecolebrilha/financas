@@ -1,162 +1,163 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api } from '../api/client';
+import { useAppData } from '../context/AppDataContext';
 import Modal from './Modal';
+import { IconChevronRight } from './icons';
 import { STATUS } from '../lib/colors';
-import { formatCurrency, formatDate } from '../lib/format';
-import { INCOME_TYPE_LABELS } from '../lib/constants';
+import { currentBalance, periodBalance } from '../lib/balance';
+import { formatCurrency, formatDateShort } from '../lib/format';
 
-const IMMEDIATE_TYPES = ['PIX', 'DEBIT_CARD', 'VOUCHER'];
+const GROUP_COLORS = { in: STATUS.good, out: STATUS.critical };
 
-function Section({ title, color, total, children }) {
+// Uma linha da conta. Com `items`, abre a lista de lançamentos embaixo.
+function Row({ row }) {
+  const [open, setOpen] = useState(false);
+  const canOpen = row.items?.length > 0;
+  const Tag = canOpen ? 'button' : 'div';
+
   return (
-    <div className="mb-4">
-      <div className="flex items-center justify-between mb-1.5">
-        <h3 className="text-sm font-semibold" style={{ color }}>
-          {title}
-        </h3>
-        <span className="text-sm font-bold tabular-nums" style={{ color }}>
-          {formatCurrency(total)}
+    <li>
+      <Tag
+        {...(canOpen ? { type: 'button', onClick: () => setOpen(!open), 'aria-expanded': open } : {})}
+        className={`w-full py-2 flex items-center gap-2 text-left ${canOpen ? 'active:opacity-60' : ''}`}
+      >
+        <div className="min-w-0 flex-1">
+          <p className="text-sm">{row.label}</p>
+          <p className="text-xs text-muted">
+            {row.hint}
+            {row.to && (
+              <Link to={row.to} className="ml-1.5 text-accent font-medium">
+                {row.action}
+              </Link>
+            )}
+          </p>
+        </div>
+        <span className="text-sm font-medium tabular-nums shrink-0">{formatCurrency(row.amount)}</span>
+        <span className="w-4 shrink-0 text-muted">
+          {canOpen && <IconChevronRight width={16} height={16} className={`transition-transform ${open ? 'rotate-90' : ''}`} />}
+        </span>
+      </Tag>
+      {open && (
+        <ul className="mb-2 ml-1 pl-3 pr-6 border-l-2 border-black/10 dark:border-white/10">
+          {row.items.map((i) => (
+            <li key={i.id} className="py-1 flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs">{i.label}</p>
+                <p className="text-xs text-muted">{i.hint}</p>
+              </div>
+              <span className="text-xs tabular-nums shrink-0">{formatCurrency(i.amount)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function Rows({ rows }) {
+  return (
+    <ul className="divide-y divide-black/5 dark:divide-white/10">
+      {rows.map((r) => (
+        <Row key={r.key} row={r} />
+      ))}
+    </ul>
+  );
+}
+
+function Breakdown({ data, isFuture }) {
+  const missing = data.result < 0;
+  const color = missing ? STATUS.critical : STATUS.good;
+  const until = data.until ? ` até ${formatDateShort(data.until)}` : '';
+  const verb = data.until || isFuture ? (missing ? 'Vai faltar' : 'Vai sobrar') : missing ? 'Faltou' : 'Sobrou';
+
+  return (
+    <>
+      <p className="text-sm text-muted">
+        {verb}
+        {until}
+      </p>
+      <p className="text-3xl font-bold tabular-nums" style={{ color }}>
+        {formatCurrency(Math.abs(data.result))}
+      </p>
+      <p className="text-xs text-muted mt-1 mb-4">Toque numa linha com seta pra ver cada lançamento.</p>
+
+      {data.groups.map((g) => (
+        <section key={g.key} className="mb-3 rounded-xl bg-black/5 dark:bg-white/5 px-3 pt-2.5 pb-1">
+          <div className="flex items-baseline justify-between gap-3 pr-6">
+            <h3 className="text-sm font-semibold">
+              {g.sign && <span style={{ color: GROUP_COLORS[g.key] }}>{g.sign} </span>}
+              {g.title}
+            </h3>
+            <span className="text-base font-bold tabular-nums" style={{ color: GROUP_COLORS[g.key] }}>
+              {formatCurrency(g.total)}
+            </span>
+          </div>
+          {g.rows.length > 0 ? <Rows rows={g.rows} /> : <p className="text-xs text-muted py-2">Nada neste período.</p>}
+        </section>
+      ))}
+
+      <div className="px-3 pr-9 py-1 flex items-baseline justify-between gap-3">
+        <span className="text-sm font-semibold">
+          = {verb}
+          {until}
+        </span>
+        <span className="text-base font-bold tabular-nums" style={{ color }}>
+          {formatCurrency(Math.abs(data.result))}
         </span>
       </div>
-      {children}
-    </div>
+
+      {data.aside.length > 0 && (
+        <section className="mt-4 px-3 pt-3 border-t border-black/5 dark:border-white/10">
+          <h3 className="text-xs font-semibold text-muted">Não entra nessa conta</h3>
+          <Rows rows={data.aside} />
+        </section>
+      )}
+    </>
   );
 }
 
-// Mesma ideia de SubList, mas pra totais por pessoa (sem data) — usado
-// no "a receber de outras pessoas": cada pessoa conta pelo total gasto
-// dela no período, não item por item (lista ficaria enorme).
-function PersonTotalsList({ label, items }) {
-  if (!items || items.length === 0) return null;
-  return (
-    <div className="mb-2">
-      {label && <p className="text-xs font-medium text-muted mb-1">{label}</p>}
-      <ul className="divide-y divide-black/5 dark:divide-white/10">
-        {items.map((p) => (
-          <li key={p.id} className="py-1.5 flex items-center justify-between gap-3">
-            <span className="text-sm truncate">
-              {p.icon || '👤'} {p.name}
-            </span>
-            <span className="text-sm font-medium tabular-nums shrink-0">{formatCurrency(p.total)}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function SubList({ label, items, renderExtra }) {
-  if (items.length === 0) return null;
-  return (
-    <div className="mb-2">
-      {label && <p className="text-xs font-medium text-muted mb-1">{label}</p>}
-      <ul className="divide-y divide-black/5 dark:divide-white/10">
-        {items.map((item) => (
-          <li key={item.id} className="py-1.5 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-sm truncate">{item.description || (item.notes ? `Abatimento — ${item.notes}` : 'Abatimento')}</p>
-              <p className="text-xs text-muted truncate">
-                {formatDate(item.date)}
-                {renderExtra ? ` · ${renderExtra(item)}` : ''}
-              </p>
-            </div>
-            <span className="text-sm font-medium tabular-nums shrink-0">{formatCurrency(item.amount)}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-// Detalha item a item exatamente o que entra em cada número do "Seu
-// saldo do mês": de onde vem a receita (o que entra de fora, tipo
-// salário/Flash, MAIS tudo que as outras pessoas gastaram no período —
-// elas vão te devolver esse valor de qualquer jeito, então conta como
-// receita já na hora que o gasto delas é lançado, não só quando pagam;
-// um abatimento já recebido não soma de novo, só abate o "pendente" em
-// Gasto por pessoa) e o que são os SEUS gastos (o que já saiu do bolso
-// vs. a dívida de cartão que ainda vai vencer).
+// Mostra a conta por trás do "Seu saldo do mês", de cima pra baixo. No período
+// em aberto é a mesma conta da Caixa (tem hoje + vai entrar − vai sair); nos
+// outros, o que entrou menos o que saiu.
 export default function BalanceDetailModal({ onClose, incomes, expenses, owedByPerson, payments = [], totals }) {
-  const ownExpenses = expenses.filter((e) => e.person?.isSelf);
-  const selfExpenses = ownExpenses.filter((e) => !e.payrollDeducted);
-  const payroll = ownExpenses.filter((e) => e.payrollDeducted);
-  const immediate = selfExpenses.filter((e) => IMMEDIATE_TYPES.includes(e.paymentMethod?.type));
-  const card = selfExpenses.filter((e) => !IMMEDIATE_TYPES.includes(e.paymentMethod?.type));
-  const adj = totals.cashAdjustmentDetail;
+  const { paymentMethods } = useAppData();
+  const [cash, setCash] = useState(null);
+  const [error, setError] = useState(null);
+  const isCurrent = totals.paidExcluded;
+
+  function loadCash() {
+    setError(null);
+    api.cash
+      .get()
+      .then(setCash)
+      .catch((e) => setError(e.message));
+  }
+
+  useEffect(() => {
+    if (isCurrent) loadCash();
+  }, [isCurrent]);
+
+  let data = null;
+  if (!isCurrent) {
+    const linkedTypes = paymentMethods.map((p) => p.creditLimitIncomeType).filter(Boolean);
+    data = periodBalance({ incomes, expenses, owedByPerson, payments, totals, linkedTypes });
+  } else if (cash) {
+    data = currentBalance(cash, expenses);
+  }
 
   return (
     <Modal title="De onde vem esse número" onClose={onClose}>
-      <Section title="Receita" color={STATUS.good} total={totals.income}>
-        <SubList
-          label={`Fixa/avulsa — ${formatCurrency(totals.incomeRegular)}`}
-          items={incomes}
-          renderExtra={(i) => INCOME_TYPE_LABELS[i.type] || i.type}
-        />
-        <PersonTotalsList label={`A receber de outras pessoas (Pix/Flash) — ${formatCurrency(totals.incomeFromOthers)}`} items={owedByPerson} />
-      </Section>
-
-      <Section title="Seus gastos" color={STATUS.critical} total={totals.expenses}>
-        <SubList
-          label={`Já pago (Pix/Débito/Flash) — ${formatCurrency(totals.expensesImmediate)}${totals.paidExcluded ? ' · já saiu do bolso, não entra no saldo' : ''}`}
-          items={immediate}
-          renderExtra={(e) => e.paymentMethod?.name}
-        />
-        <SubList
-          label={`Cartão a vencer (suas dívidas) — ${formatCurrency(totals.expensesCard)}`}
-          items={card}
-          renderExtra={(e) =>
-            e.installmentTotal ? `${e.paymentMethod?.name} · parcela ${e.installmentNumber}/${e.installmentTotal}` : e.paymentMethod?.name
-          }
-        />
-        <SubList
-          label={`Abatimentos dos outros (você cobre na fatura) — ${formatCurrency(totals.abatements || 0)}`}
-          items={payments.filter((p) => p.selfCovers !== false)}
-          renderExtra={(p) => p.person?.name}
-        />
-        <SubList
-          label="Descontado em folha — não é dívida, fora de todos os totais"
-          items={payroll}
-          renderExtra={(e) =>
-            e.installmentTotal ? `${e.paymentMethod?.name} · parcela ${e.installmentNumber}/${e.installmentTotal}` : e.paymentMethod?.name
-          }
-        />
-      </Section>
-
-      {adj && (
-        <Section title="Ajuste pelo dinheiro real (Caixa)" color={undefined} total={totals.cashAdjustment}>
-          <p className="text-xs text-muted mb-2">
-            Receita que já caiu está dentro do dinheiro em conta — então ela sai da conta e entra o saldo real que você informou.
-          </p>
-          <SubList label={`Receita já recebida (sai) — − ${formatCurrency(adj.receivedIncomesTotal)}`} items={adj.receivedIncomes} />
-          <div className="py-1.5 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-sm">Dinheiro real em conta (entra)</p>
-              <p className="text-xs text-muted">informado em {formatDate(adj.accountUpdatedAt)} — atualize na aba Caixa</p>
-            </div>
-            <span className="text-sm font-medium tabular-nums shrink-0">+ {formatCurrency(adj.accountBalance)}</span>
-          </div>
-          <SubList label={`Separado pra pagar por fora (sai) — − ${formatCurrency(adj.separateTotal)}`} items={adj.separateItems} />
-          {adj.separateItems.length === 0 && <p className="text-xs text-muted">Separado pra pagar por fora: nada (R$ 0,00)</p>}
-          {adj.flashCarry > 0 && (
-            <div className="py-1.5 flex items-center justify-between gap-3">
-              <p className="text-sm">Sobra do Flash do período anterior (entra)</p>
-              <span className="text-sm font-medium tabular-nums shrink-0">+ {formatCurrency(adj.flashCarry)}</span>
-            </div>
-          )}
-          <p className="text-xs text-muted mt-1">
-            {formatCurrency(adj.accountBalance)} − {formatCurrency(adj.receivedIncomesTotal)} − {formatCurrency(adj.separateTotal)}
-            {adj.flashCarry > 0 && ` + ${formatCurrency(adj.flashCarry)}`} ={' '}
-            {formatCurrency(totals.cashAdjustment)}
-          </p>
-        </Section>
+      {error && (
+        <div className="text-center py-4 space-y-3">
+          <p className="text-sm text-criticaldk">{error}</p>
+          <button type="button" onClick={loadCash} className="rounded-xl bg-blue-600 text-white font-semibold px-5 py-2.5">
+            Tentar de novo
+          </button>
+        </div>
       )}
-      <div className="pt-2 border-t border-black/5 dark:border-white/10 flex items-center justify-between">
-        <span className="text-sm font-semibold">{totals.paidExcluded ? 'Saldo (igual ao da Caixa)' : 'Saldo (receita − seus gastos)'}</span>
-        <span
-          className="text-base font-bold tabular-nums"
-          style={{ color: totals.balance < 0 ? STATUS.critical : STATUS.good }}
-        >
-          {formatCurrency(totals.balance)}
-        </span>
-      </div>
+      {!data && !error && <p className="text-sm text-muted py-4 text-center">Carregando…</p>}
+      {data && <Breakdown data={data} isFuture={totals.isFuture} />}
     </Modal>
   );
 }
