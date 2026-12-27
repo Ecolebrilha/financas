@@ -166,6 +166,7 @@ router.get('/', async (req, res) => {
     incomes: data.incomes,
     incomesForBalance: data.incomesForBalance,
     payments: data.payments,
+    skippedPayments: data.skippedPayments,
     byPerson: groupSumByEntity(data.expenses, (e) => e.person, (e) => e.amount),
     owedByPerson: data.owedByPerson,
     byPaymentMethod: groupSumByEntity(data.expenses, (e) => e.paymentMethod, (e) => e.amount),

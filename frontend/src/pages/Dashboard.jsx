@@ -231,6 +231,7 @@ export default function Dashboard() {
               data={summary.byPerson}
               expenses={summary.expenses}
               payments={summary.payments}
+              skippedPayments={summary.skippedPayments}
               month={month}
               onChanged={load}
             />
