@@ -3,7 +3,7 @@ const { dueDateForPeriodLabel, monthKey, PRIMARY_CYCLE_DAY, periodLabelForDate, 
 const { round2 } = require('./aggregate');
 const { cached } = require('./cache');
 const { materializePeriod } = require('./materialize');
-const { effectiveDate, periodLabelFor, dueDateFor } = require('./billing');
+const { effectiveDate, periodLabelFor, dueDateFor, changedDueDate } = require('./billing');
 
 // Separa os lançamentos de um cartão por pessoa: a lista de compras de cada
 // uma, quanto gastou e quanto ainda falta quitar.
@@ -49,6 +49,8 @@ function groupByPerson(expenses) {
 // Separa os lançamentos de um cartão por dia de vencimento, do mais próximo ao
 // mais distante. Estorno não vence sozinho: em cartão com um vencimento por
 // compra, vai junto da maior compra da mesma pessoa naquele mês.
+// `originalDueDate` identifica o vencimento; `dueDate` é a data que vale, que
+// você pode ter mudado só nessa fatura.
 function splitByDue(expenses, card) {
   const dueOf = (e) => dueDateFor(e, card).getTime();
   const groups = new Map();
@@ -63,16 +65,18 @@ function splitByDue(expenses, card) {
     groups.get(key).push(e);
   }
   return [...groups.entries()]
-    .sort(([a], [b]) => a - b)
     .map(([time, rows]) => {
       const byPerson = groupByPerson(rows);
+      const originalDueDate = new Date(time);
       return {
-        dueDate: new Date(time),
+        dueDate: changedDueDate(originalDueDate, card),
+        originalDueDate,
         total: round2(rows.reduce((s, e) => s + e.amount, 0)),
         pending: round2(byPerson.reduce((s, p) => s + p.pending, 0)),
         byPerson,
       };
-    });
+    })
+    .sort((a, b) => a.dueDate - b.dueDate || a.originalDueDate - b.originalDueDate);
 }
 
 // Para cada cartão de crédito ativo (e também Pix/Flash, que não têm
@@ -98,6 +102,7 @@ async function computeCardInvoices(monthParam) {
   await materializePeriod(monthParam);
   const cards = await prisma.paymentMethod.findMany({
     where: { type: { in: ['CREDIT_CARD', 'PIX', 'VOUCHER'] }, active: true },
+    include: { dueDateChanges: true },
     orderBy: { sortOrder: 'asc' },
   });
   // Mesma troca de creditLimit fixo pelo dinâmico (ver getDynamicCreditLimits)
@@ -141,7 +146,7 @@ async function computeCardInvoices(monthParam) {
     // guia o alarme é o mais próximo ainda pendente.
     const dues = splitByDue(matching, card);
     const nextDue = card.dueDateFollowsPurchase && (dues.find((d) => d.pending > 0) || dues[0]);
-    const due = nextDue ? nextDue.dueDate : dueDateForPeriodLabel(monthParam, dueDay);
+    const due = nextDue ? nextDue.dueDate : changedDueDate(dueDateForPeriodLabel(monthParam, dueDay), card);
 
     const byPerson = groupByPerson(matching);
     const effectiveCard = dynamicLimits.has(card.id) ? { ...card, creditLimit: dynamicLimits.get(card.id) } : card;

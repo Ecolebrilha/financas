@@ -4,9 +4,10 @@ import { useToast } from '../context/ToastContext';
 import { useConfirm } from '../context/ConfirmContext';
 import Card from './Card';
 import Modal from './Modal';
+import DueDateModal from './DueDateModal';
 import { DateField, MoneyField, PrimaryButton, SelectField, TextField } from './fields';
 import { STATUS } from '../lib/colors';
-import { formatCurrency, formatDate, formatDateShort, formatDueDates, lateText, toInputDate, todayInput } from '../lib/format';
+import { changedDueText, formatCurrency, formatDate, formatDateShort, formatDueDates, lateText, toInputDate, todayInput } from '../lib/format';
 
 // Contas do mês: as faturas que vencem no período, o que já foi pago ao
 // banco/loja e o que falta, de quem é cada parte, e quanto disso os
@@ -41,6 +42,7 @@ function BillModal({ bill, month, onClose, onChanged }) {
   const [personId, setPersonId] = useState('');
   const [date, setDate] = useState(todayInput());
   const [notes, setNotes] = useState('');
+  const [changingDue, setChangingDue] = useState(null);
   const openDues = (bill.dues || []).filter((d) => d.remaining > 0);
 
   async function pay(payload, message) {
@@ -76,11 +78,24 @@ function BillModal({ bill, month, onClose, onChanged }) {
 
   return (
     <Modal title={bill.name} onClose={onClose}>
-      <p className="text-xs text-muted mb-3">
-        {bill.dues?.length > 1
-          ? `Vence em ${bill.dues.map((d) => `${formatDateShort(d.dueDate)} (${d.remaining > 0 ? `falta ${formatCurrency(d.remaining)}` : 'pago'})`).join(' e ')}.`
-          : `Vence em ${formatDate(bill.dueDate)}.`}
-      </p>
+      <ul className="mb-3 text-xs text-muted">
+        {(bill.dues?.length > 0 ? bill.dues : [bill]).map((d) => (
+          <li key={d.originalDueDate || d.dueDate} className="flex items-center justify-between gap-3">
+            <span>
+              Vence em {formatDate(d.dueDate)}
+              {changedDueText(d) && ` (${changedDueText(d)})`}
+              {bill.dues?.length > 1 && ` · ${d.remaining > 0 ? `falta ${formatCurrency(d.remaining)}` : 'pago'}`}
+            </span>
+            {/* Servidor na versão anterior não manda o vencimento original. */}
+            {d.originalDueDate && (
+              <button type="button" onClick={() => setChangingDue(d)} className="shrink-0 py-1.5 text-sm font-medium text-accent">
+                Mudar vencimento
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {changingDue && <DueDateModal card={bill} due={changingDue} onClose={() => setChangingDue(null)} onSaved={onChanged} />}
       <div className="grid grid-cols-3 gap-2 mb-4">
         <Tile label="Fatura" value={formatCurrency(bill.total)} />
         <Tile label="Já pago" value={formatCurrency(bill.paid)} color={bill.paid > 0 ? STATUS.good : undefined} />

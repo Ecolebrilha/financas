@@ -13,7 +13,12 @@ const router = express.Router();
 // (preenchido no schema por compatibilidade) deixa de ser lido.
 router.get('/', async (req, res) => {
   const where = req.query.includeInactive === 'true' ? {} : { active: true };
-  const items = await prisma.paymentMethod.findMany({ where, orderBy: { sortOrder: 'asc' } });
+  // dueDateChanges: o aviso "vence DD/MM" ao lançar usa a data mudada.
+  const items = await prisma.paymentMethod.findMany({
+    where,
+    include: { dueDateChanges: { select: { originalDate: true, dueDate: true } } },
+    orderBy: { sortOrder: 'asc' },
+  });
   // Qualquer método com limite cadastrado entra nessa conta, não só
   // cartão de crédito — o Flash (VA/VR) também tem limite e aparece em
   // "Limites de crédito" junto com os cartões.

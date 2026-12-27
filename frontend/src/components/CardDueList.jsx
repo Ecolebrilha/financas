@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { useDeleteExpense } from '../hooks/useDeleteExpense';
-import { formatCurrency, formatDateShort, formatMonthShort, lateText, toInputDate } from '../lib/format';
+import { changedDueText, formatCurrency, formatDateShort, formatMonthShort, lateText, toInputDate } from '../lib/format';
 import { categoricalColor, STATUS } from '../lib/colors';
 import { IconCheck, IconChevronRight } from './icons';
 import Modal from './Modal';
 import ExpenseEditForm from './ExpenseEditForm';
+import DueDateModal from './DueDateModal';
 
 function round2(n) {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -51,10 +52,11 @@ function dueView(card, due, personId) {
     .sort((a, b) => byPersonOrder(a.person, b.person));
   if (people.length === 0) return null;
   return {
-    key: `${card.id}:${toInputDate(due.dueDate)}`,
+    key: `${card.id}:${toInputDate(due.originalDueDate || due.dueDate)}`,
     card,
     bill: due.bill,
     dueDate: due.dueDate,
+    originalDueDate: due.originalDueDate,
     people,
     spent: sumOf(people, 'spent'),
     pending: sumOf(people, 'pending'),
@@ -227,7 +229,8 @@ function Purchases({ people, showNames, showSettle, onSettled, onEdit }) {
 // Um cartão numa linha; tocar mostra as compras. `tile` é o dia, quando a
 // linha está sozinha na data; aí as pessoas vão embaixo do valor, pra sobrar
 // espaço pro nome.
-function CardRow({ view, amount, muted, tile, subtitle, notes = [], showPeople, showSettle = true, open, onToggle, onSettled, onEdit }) {
+function CardRow({ view, amount, muted, tile, subtitle, notes = [], showPeople, showSettle = true, open, onToggle, onSettled, onEdit, onChangeDue }) {
+  const changed = changedDueText(view);
   return (
     <div>
       <button type="button" aria-expanded={open} onClick={onToggle} className={`w-full flex items-center gap-3 text-left ${tile ? 'py-2.5' : 'py-2'}`}>
@@ -235,6 +238,7 @@ function CardRow({ view, amount, muted, tile, subtitle, notes = [], showPeople, 
         <span className="flex-1 min-w-0">
           <span className={`line-clamp-2 text-sm font-medium ${muted ? 'text-ink2 dark:text-ink2dk' : ''}`}>{shortName(view.card.name)}</span>
           {subtitle}
+          {changed && <span className="block text-xs text-muted">venc. {changed}</span>}
           {notes.map((n) => (
             <span key={n.text} className="block text-xs" style={{ color: n.color }}>
               {n.text}
@@ -253,6 +257,12 @@ function CardRow({ view, amount, muted, tile, subtitle, notes = [], showPeople, 
         </span>
         <IconChevronRight width={14} height={14} className={`shrink-0 -ml-1 text-muted transition-transform ${open ? 'rotate-90' : ''}`} />
       </button>
+      {/* Servidor na versão anterior não manda o vencimento original. */}
+      {open && view.card.type === 'CREDIT_CARD' && view.originalDueDate && (
+        <button type="button" onClick={() => onChangeDue(view)} className="py-1.5 text-sm font-medium text-accent">
+          Mudar vencimento desta fatura
+        </button>
+      )}
       {open && (
         <Purchases people={view.people} showNames={showPeople} showSettle={showSettle} onSettled={onSettled} onEdit={onEdit} />
       )}
@@ -323,6 +333,7 @@ export default function CardDueList({ cardInvoices, onSettled }) {
   const [expanded, setExpanded] = useState(null);
   const [selectedId, setSelectedId] = useState(ALL_ID);
   const [editing, setEditing] = useState(null);
+  const [changingDue, setChangingDue] = useState(null);
   const [saving, setSaving] = useState(false);
 
   if (!cardInvoices || cardInvoices.length === 0) {
@@ -382,6 +393,7 @@ export default function CardDueList({ cardInvoices, onSettled }) {
       onToggle={() => setExpanded(expanded === view.key ? null : view.key)}
       onSettled={onSettled}
       onEdit={setEditing}
+      onChangeDue={setChangingDue}
       {...props}
     />
   );
@@ -457,6 +469,10 @@ export default function CardDueList({ cardInvoices, onSettled }) {
 
       {empty.length > 0 && (
         <p className="mt-3 px-3 text-xs text-muted">Sem compras neste mês: {empty.map((c) => shortName(c.paymentMethod.name)).join(', ')}.</p>
+      )}
+
+      {changingDue && (
+        <DueDateModal card={changingDue.card} due={changingDue} onClose={() => setChangingDue(null)} onSaved={onSettled} />
       )}
 
       {editing && (

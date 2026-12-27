@@ -65,11 +65,19 @@ function dueDateFor(expense, paymentMethod) {
   return new Date(Date.UTC(year, monthIndex, clampDay(year, monthIndex, new Date(expense.date).getUTCDate())));
 }
 
+// Data em que a fatura vence de verdade: a que você mudou só pra ela (ver
+// DueDateChange) ou a de sempre. `paymentMethod` vem com `dueDateChanges`.
+function changedDueDate(originalDate, paymentMethod) {
+  const change = paymentMethod?.dueDateChanges?.find((c) => c.originalDate.getTime() === originalDate.getTime());
+  return change ? change.dueDate : originalDate;
+}
+
 module.exports = {
   billingDateWhere,
   effectiveDate,
   periodLabelFor,
   dueDateFor,
+  changedDueDate,
   invoicePeriodLabelForExpense,
   matchesInvoicePeriod,
 };

@@ -150,6 +150,7 @@ export const api = {
   bills: {
     get: (month) => request(`/bills${qs({ month })}`),
     pay: (data) => request('/bills/payments', { method: 'POST', body: JSON.stringify(data) }),
+    setDueDate: (data) => request('/bills/due-date', { method: 'PUT', body: JSON.stringify(data) }),
     removePayment: (id) => request(`/bills/payments/${id}`, { method: 'DELETE' }),
   },
   cash: {

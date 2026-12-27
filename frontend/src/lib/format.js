@@ -40,11 +40,31 @@ export function formatDateShort(isoOrDate) {
   return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'UTC' }).format(date);
 }
 
+// "2027-01-10" (ou ISO) -> "domingo"
+export function formatWeekday(isoOrDate) {
+  return new Intl.DateTimeFormat('pt-BR', { weekday: 'long', timeZone: 'UTC' }).format(new Date(isoOrDate));
+}
+
+// "2027-01-10" (domingo) -> "2027-01-11". Dia de semana volta igual; não
+// considera feriados.
+export function nextBusinessDay(dateInput) {
+  const date = new Date(dateInput);
+  while (date.getUTCDay() === 0 || date.getUTCDay() === 6) date.setUTCDate(date.getUTCDate() + 1);
+  return toInputDate(date);
+}
+
+// Vencimento mudado só nesta fatura? Devolve "era 10/01", ou null.
+export function changedDueText({ dueDate, originalDueDate }) {
+  if (!originalDueDate || toInputDate(dueDate) === toInputDate(originalDueDate)) return null;
+  return `era ${formatDateShort(originalDueDate)}`;
+}
+
 // "11/01 e 24/01": os vencimentos de uma fatura (`dueDates` ou `dues`, quando
 // há mais de um; senão, só o `dueDate`).
 export function formatDueDates({ dueDate, dueDates, dues }) {
   const all = dueDates || dues?.map((d) => d.dueDate) || [];
-  return new Intl.ListFormat('pt-BR').format((all.length > 0 ? all : [dueDate]).map(formatDateShort));
+  // Dois vencimentos podem cair no mesmo dia, se um deles foi mudado.
+  return new Intl.ListFormat('pt-BR').format([...new Set((all.length > 0 ? all : [dueDate]).map(formatDateShort))]);
 }
 
 // Date -> "YYYY-MM-DD" (pra inputs type=date, sempre em UTC)
