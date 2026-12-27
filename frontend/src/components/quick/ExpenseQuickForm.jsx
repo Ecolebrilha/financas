@@ -437,9 +437,9 @@ export default function ExpenseQuickForm({ onSaved }) {
       )}
 
       {tipo === 'dividida' ? (
-        <PersonPicker label="Dividir entre" people={activePeople} value={splitPeopleIds} onChange={setSplitPeopleIds} multiple />
+        <PersonPicker label="Dividir entre" people={activePeople} value={splitPeopleIds} onChange={setSplitPeopleIds} multiple allowNew />
       ) : (
-        <PersonPicker label="De quem é" people={activePeople} value={form.personId} onChange={pick('personId')} />
+        <PersonPicker label="De quem é" people={activePeople} value={form.personId} onChange={pick('personId')} allowNew />
       )}
 
       {tipo === 'dividida' && splitPeopleIds.length >= 2 && (
