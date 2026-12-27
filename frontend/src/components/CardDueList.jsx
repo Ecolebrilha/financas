@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { useDeleteExpense } from '../hooks/useDeleteExpense';
-import { formatCurrency, formatDate, formatDateShort, lateText } from '../lib/format';
+import { formatCurrency, formatDate, formatDateShort, lateText, toInputDate } from '../lib/format';
 import { STATUS } from '../lib/colors';
 import { IconCheck, IconChevronRight, IconEdit, IconTrash } from './icons';
 import Modal from './Modal';
@@ -12,6 +12,8 @@ function round2(n) {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
+const sumOf = (rows, field) => round2(rows.reduce((s, r) => s + r[field], 0));
+
 function daysUntil(dateStr) {
   const today = new Date();
   const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
@@ -20,46 +22,90 @@ function daysUntil(dateStr) {
   return Math.round((dueUtc - todayUtc) / 86400000);
 }
 
-// O que dizer de cada fatura: paga (e se foi com atraso), a vencer ou
-// vencida. "Paga" vem do pagamento registrado em Contas do mês; sem ele, se
-// todas as compras estão marcadas, diz só que foram quitadas — a data da
-// marcação não é a data em que a fatura foi paga.
-function invoiceBadge(c) {
-  if (c.itemCount === 0) return { text: 'sem compras', color: STATUS.muted };
-  const { bill } = c;
-  if (bill?.paidAt && bill.remaining <= 0) {
-    return {
-      done: c.totalPending <= 0,
-      text: `✓ paga em ${formatDateShort(bill.paidAt)}`,
-      color: STATUS.good,
-      note: bill.lateDays > 0 ? lateText(bill.lateDays) : null,
-      noteColor: STATUS.serious,
-    };
-  }
-
-  const days = daysUntil(c.nextDueDate);
-  const partial = bill?.paid > 0 ? `${formatCurrency(bill.paid)} já pagos` : null;
-  if (c.totalPending <= 0) {
-    return {
-      done: true,
-      text: '✓ compras quitadas',
-      color: STATUS.good,
-      note: bill && days < 0 ? 'pagamento da fatura não registrado' : partial,
-      noteColor: STATUS.warning,
-    };
-  }
-  const due =
-    days < 0
-      ? { text: `vencida há ${-days} ${days === -1 ? 'dia' : 'dias'}`, color: STATUS.critical }
-      : days === 0
-        ? { text: 'vence hoje', color: STATUS.critical }
-        : { text: `em ${days} ${days === 1 ? 'dia' : 'dias'}`, color: days <= 3 ? STATUS.critical : days <= 7 ? STATUS.warning : STATUS.good };
-  return { ...due, note: partial, noteColor: STATUS.good };
-}
-
 const ALL_ID = '__all__';
 
-function ItemRow({ item, onSettled, personName, onEdit, showSettle }) {
+const daysText = (n) => `${n} ${n === 1 ? 'dia' : 'dias'}`;
+
+// "em 5 dias", "hoje", "há 2 dias" — e a cor de quão perto está.
+function dueStatus(date) {
+  const days = daysUntil(date);
+  if (days < 0) return { text: `há ${daysText(-days)}`, color: STATUS.critical };
+  if (days === 0) return { text: 'hoje', color: STATUS.critical };
+  return { text: `em ${daysText(days)}`, color: days <= 3 ? STATUS.critical : days <= 7 ? STATUS.warning : STATUS.good };
+}
+
+const byPersonOrder = (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name);
+
+// Ordem do cadastro, e não de quem deve mais: assim a lista não troca de lugar
+// a cada compra marcada como quitada.
+function bucketsFor(byPerson, personId) {
+  return byPerson.filter((b) => personId === ALL_ID || b.person.id === personId).sort((a, b) => byPersonOrder(a.person, b.person));
+}
+
+// O que cada cartão tem pra quem está escolhido: a fatura inteira em "Todos",
+// ou só a parte da pessoa. Devolve null se não há compra dela nesse cartão.
+function invoiceView(c, personId) {
+  const isAll = personId === ALL_ID;
+  const people = bucketsFor(c.byPerson, personId);
+  if (people.length === 0) return null;
+  const items = people.flatMap((b) => b.items);
+  const open = items.filter((i) => !i.settledAt);
+  // Cartão em que cada compra vence num dia (ex: Renner): o vencimento da
+  // fatura é o da compra mais próxima, que pode ser de outra pessoa.
+  const dueDate =
+    !isAll && c.paymentMethod.dueDateFollowsPurchase
+      ? (open.length ? open : items).map((i) => i.billingDate || i.date).sort()[0]
+      : c.nextDueDate;
+  return {
+    card: c.paymentMethod,
+    bill: c.bill,
+    people,
+    dueDate,
+    spent: isAll ? c.openInvoiceTotal : people[0].spent,
+    pending: isAll ? c.totalPending : people[0].pending,
+  };
+}
+
+// Compras de faturas anteriores que ficaram sem quitar.
+function priorView(c, personId) {
+  const people = bucketsFor(c.priorByPerson || [], personId);
+  const pending = personId === ALL_ID ? c.priorPendingTotal : people[0]?.pending || 0;
+  return pending > 0 ? { card: c.paymentMethod, people, pending } : null;
+}
+
+const isBillPaid = (v) => !!v.bill?.paidAt && v.bill.remaining <= 0;
+
+// "Paga" vem do pagamento registrado em Contas do mês; sem ele, se todas as
+// compras estão marcadas, diz só que foram quitadas — a data da marcação não
+// é a data em que a fatura foi paga.
+function doneNotes(v) {
+  if (isBillPaid(v)) {
+    return [
+      { text: `✓ paga em ${formatDateShort(v.bill.paidAt)}`, color: STATUS.good },
+      v.bill.lateDays > 0 && { text: lateText(v.bill.lateDays), color: STATUS.serious },
+      v.pending > 0 && { text: `${formatCurrency(v.pending)} em compras sem quitar`, color: STATUS.warning },
+    ].filter(Boolean);
+  }
+  return [
+    { text: '✓ compras quitadas', color: STATUS.good },
+    v.bill && daysUntil(v.dueDate) < 0 && { text: 'pagamento da fatura não registrado', color: STATUS.warning },
+  ].filter(Boolean);
+}
+
+// Faturas que vencem no mesmo dia ficam juntas, da maior pra menor.
+function groupByDueDate(views) {
+  const groups = new Map();
+  for (const v of views) {
+    const key = toInputDate(v.dueDate);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(v);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, rows]) => ({ date, rows: rows.sort((a, b) => b.spent - a.spent), total: sumOf(rows, 'pending') }));
+}
+
+function ItemRow({ item, onSettled, onEdit, showSettle }) {
   const showToast = useToast();
   const deleteExpense = useDeleteExpense();
   const [busy, setBusy] = useState(false);
@@ -120,10 +166,7 @@ function ItemRow({ item, onSettled, personName, onEdit, showSettle }) {
           )}
           {isRefund && <span className="text-[11px] font-medium shrink-0" style={{ color: STATUS.good }}>estorno</span>}
         </p>
-        <p className="text-xs text-muted">
-          {personName && `${personName} · `}
-          {formatDate(item.date)}
-        </p>
+        <p className="text-xs text-muted">{formatDate(item.date)}</p>
       </div>
       <span
         className={`text-sm font-medium tabular-nums shrink-0 ${settled ? 'text-muted line-through' : ''}`}
@@ -151,12 +194,105 @@ function ItemRow({ item, onSettled, personName, onEdit, showSettle }) {
   );
 }
 
-export default function CardDueList({ cardInvoices, people, onSettled }) {
+// Um cartão: nome e valor numa linha, e as compras (por pessoa) ao tocar.
+// `wide` desfaz o recuo da coluna de datas, pra lista de compras não espremer.
+function CardRow({ view, amount, strongAmount = true, notes = [], amountNote, showPeople, showSettle = true, wide, open, onToggle, onSettled, onEdit }) {
+  const { card, people } = view;
+  const canOpen = people.length > 0;
+  return (
+    <div>
+      <button type="button" aria-expanded={canOpen ? open : undefined} onClick={canOpen ? onToggle : undefined} className="w-full py-2 text-left">
+        <span className="flex items-baseline justify-between gap-3 text-sm">
+          <span className="font-medium truncate min-w-0">{card.name}</span>
+          <span className="shrink-0 flex items-center gap-1">
+            <span className={`tabular-nums ${strongAmount ? 'font-semibold' : 'text-ink2 dark:text-ink2dk'}`}>{formatCurrency(amount)}</span>
+            <IconChevronRight
+              width={14}
+              height={14}
+              className={`text-muted transition-transform ${open ? 'rotate-90' : ''} ${canOpen ? '' : 'invisible'}`}
+            />
+          </span>
+        </span>
+        {(showPeople || amountNote) && (
+          <span className="flex justify-between gap-3 text-xs text-muted">
+            <span className="truncate min-w-0">{showPeople && people.map((b) => b.person.name).join(', ')}</span>
+            {amountNote && <span className="shrink-0 tabular-nums pr-[18px]">{amountNote}</span>}
+          </span>
+        )}
+        {notes.map((n) => (
+          <span key={n.text} className="block text-xs font-medium" style={{ color: n.color }}>
+            {n.text}
+          </span>
+        ))}
+      </button>
+
+      {open && canOpen && (
+        <div className={`pb-2 space-y-2 ${wide ? '-ml-[4.5rem]' : ''}`}>
+          {people.map((b) => (
+            <div key={b.person.id}>
+              <p className="text-xs text-muted">
+                <span className="font-semibold text-ink2 dark:text-ink2dk">{b.person.name}</span>
+                {' · '}
+                {!showSettle
+                  ? formatCurrency(b.spent)
+                  : b.pending <= 0
+                    ? `tudo quitado (${formatCurrency(b.spent)})`
+                    : b.pending < b.spent
+                      ? `falta ${formatCurrency(b.pending)} de ${formatCurrency(b.spent)}`
+                      : `falta ${formatCurrency(b.pending)}`}
+              </p>
+              <ul>
+                {b.items.map((item) => (
+                  <ItemRow key={item.id} item={item} onSettled={onSettled} onEdit={onEdit} showSettle={showSettle} />
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Uma data da agenda: o dia à esquerda e, à direita, o que vence nele.
+function DueGroup({ title, status, children }) {
+  return (
+    <li className="flex py-1">
+      <div className="w-[4.5rem] shrink-0 py-2">
+        <p className="text-sm font-semibold tabular-nums">{title}</p>
+        <p className="text-xs font-medium" style={{ color: status.color }}>
+          {status.text}
+        </p>
+      </div>
+      <div className="flex-1 min-w-0">{children}</div>
+    </li>
+  );
+}
+
+function Section({ title, total, children }) {
+  return (
+    <div className="mt-3 pt-3 border-t border-black/5 dark:border-white/10">
+      <p className="flex justify-between gap-3 text-xs font-semibold text-muted">
+        <span>{title}</span>
+        <span className="tabular-nums pr-[18px]">{formatCurrency(total)}</span>
+      </p>
+      {children}
+    </div>
+  );
+}
+
+function benefitNote(view) {
+  const limit = view.card.creditLimit;
+  if (view.card.type !== 'VOUCHER' || limit == null) return null;
+  const left = round2(limit - view.spent);
+  if (left < 0) return { text: `excedeu em ${formatCurrency(-left)}`, color: STATUS.critical };
+  return { text: `sobram ${formatCurrency(left)} de ${formatCurrency(limit)}`, color: left <= limit * 0.15 ? STATUS.warning : STATUS.good };
+}
+
+export default function CardDueList({ cardInvoices, onSettled }) {
   const showToast = useToast();
   const [expanded, setExpanded] = useState(null);
-  const [showEmpty, setShowEmpty] = useState(false);
-  const defaultPersonId = people?.find((p) => p.isSelf)?.id || people?.[0]?.id || null;
-  const [selectedPersonId, setSelectedPersonId] = useState(defaultPersonId);
+  const [selectedId, setSelectedId] = useState(ALL_ID);
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
 
@@ -178,36 +314,51 @@ export default function CardDueList({ cardInvoices, people, onSettled }) {
     }
   }
 
-  const activePersonId = selectedPersonId || defaultPersonId;
-  // Cartão sem compra no período e sem nada atrasado só ocupa espaço.
-  const hasSomething = (c) => c.itemCount > 0 || c.priorPendingTotal > 0;
-  const sorted = cardInvoices.filter((c) => showEmpty || hasSomething(c)).sort((a, b) => new Date(a.nextDueDate) - new Date(b.nextDueDate));
-  const emptyCount = cardInvoices.filter((c) => !hasSomething(c)).length;
+  // Só quem tem alguma compra aqui; quem estava escolhido pode não ter
+  // nenhuma no mês pra onde você navegou.
+  const people = [
+    ...new Map(cardInvoices.flatMap((c) => [...c.byPerson, ...(c.priorByPerson || [])]).map((b) => [b.person.id, b.person])).values(),
+  ].sort(byPersonOrder);
+  const personId = people.some((p) => p.id === selectedId) ? selectedId : ALL_ID;
+  const isAll = personId === ALL_ID;
+
+  // Só cartão de crédito tem fatura a pagar. Pix e Flash já saíram na hora:
+  // interessa quanto foi gasto (e, no Flash, quanto sobra).
+  const isCredit = (c) => c.paymentMethod.type === 'CREDIT_CARD';
+  const viewsOf = (cards) => cards.map((c) => invoiceView(c, personId)).filter(Boolean);
+  const invoices = viewsOf(cardInvoices.filter(isCredit));
+  const instant = viewsOf(cardInvoices.filter((c) => !isCredit(c)));
+  const late = cardInvoices.map((c) => priorView(c, personId)).filter(Boolean);
+  const isDone = (v) => v.pending <= 0 || isBillPaid(v);
+  const due = invoices.filter((v) => !isDone(v));
+  const done = invoices.filter(isDone).sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
+  const empty = isAll ? cardInvoices.filter((c) => c.itemCount === 0) : [];
+  const lateTotal = sumOf(late, 'pending');
+
+  const rowProps = (section, view) => {
+    const key = `${section}:${view.card.id}`;
+    return {
+      view,
+      showPeople: isAll,
+      open: expanded === key,
+      onToggle: () => setExpanded(expanded === key ? null : key),
+      onSettled,
+      onEdit: setEditing,
+    };
+  };
 
   return (
     <div>
-      {people && people.length > 0 && (
+      {people.length > 1 && (
         <div className="flex gap-1.5 overflow-x-auto pb-2 mb-1 -mx-1 px-1">
-          <button
-            type="button"
-            onClick={() => setSelectedPersonId(ALL_ID)}
-            className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium border ${
-              activePersonId === ALL_ID
-                ? 'bg-blue-600 text-white border-blue-600'
-                : 'border-black/10 dark:border-white/15 text-ink2 dark:text-ink2dk'
-            }`}
-          >
-            Todos
-          </button>
-          {people.map((p) => (
+          {[{ id: ALL_ID, name: 'Todos' }, ...people].map((p) => (
             <button
               key={p.id}
               type="button"
-              onClick={() => setSelectedPersonId(p.id)}
-              className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium border ${
-                activePersonId === p.id
-                  ? 'bg-blue-600 text-white border-blue-600'
-                  : 'border-black/10 dark:border-white/15 text-ink2 dark:text-ink2dk'
+              aria-pressed={p.id === personId}
+              onClick={() => setSelectedId(p.id)}
+              className={`shrink-0 rounded-full px-3 py-1.5 text-sm font-medium border ${
+                p.id === personId ? 'bg-blue-600 text-white border-blue-600' : 'border-black/10 dark:border-white/15 text-ink2 dark:text-ink2dk'
               }`}
             >
               {p.name}
@@ -216,137 +367,69 @@ export default function CardDueList({ cardInvoices, people, onSettled }) {
         </div>
       )}
 
-      <ul className="divide-y divide-black/5 dark:divide-white/10">
-        {sorted.map((c) => {
-          // Só cartão de crédito de verdade tem "dívida" (fatura que
-          // alguém precisa te pagar de volta). Pix já sai pago na hora —
-          // não tem o que quitar, só interessa o total gasto. Flash é o
-          // crédito do benefício (750): interessa quanto sobra dele, não
-          // "quem deve".
-          const isDebt = c.paymentMethod.type === 'CREDIT_CARD';
-          const isBenefit = c.paymentMethod.type === 'VOUCHER' && c.paymentMethod.creditLimit != null;
-          const benefitAvailable = isBenefit ? round2(c.paymentMethod.creditLimit - c.openInvoiceTotal) : null;
+      <div className="py-1">
+        <p className="text-xs text-muted">{isAll ? 'Falta pagar nas faturas' : `Falta pagar · ${people.find((p) => p.id === personId).name}`}</p>
+        <p className="text-2xl font-bold tabular-nums">{formatCurrency(sumOf(due, 'pending') + lateTotal)}</p>
+      </div>
 
-          const badge = isDebt ? invoiceBadge(c) : null;
-
-          const isOpen = expanded === c.paymentMethod.id;
-          const isAll = activePersonId === ALL_ID;
-          const personBucket = isAll
-            ? {
-                items: c.byPerson
-                  .flatMap((row) => row.items.map((item) => ({ ...item, personName: row.person.name })))
-                  .sort((a, b) => new Date(b.date) - new Date(a.date)),
-                spent: c.openInvoiceTotal,
-                pending: c.totalPending,
-              }
-            : c.byPerson.find((row) => row.person.id === activePersonId);
-          const hasAnyBreakdown = c.byPerson && c.byPerson.length > 0;
-
-          return (
-            <li key={c.paymentMethod.id} className="py-2.5">
-              <button
-                type="button"
-                className="w-full flex items-center justify-between gap-3 text-left"
-                onClick={() => hasAnyBreakdown && setExpanded(isOpen ? null : c.paymentMethod.id)}
-              >
-                <div className="min-w-0 flex items-center gap-1">
-                  {hasAnyBreakdown && (
-                    <IconChevronRight width={14} height={14} className={`shrink-0 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
-                  )}
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium truncate">{c.paymentMethod.name}</p>
-                    <p className="text-xs text-muted">{isDebt ? `Vence ${formatDate(c.nextDueDate)}` : 'Sem fatura — já sai pago na hora'}</p>
-                    {isDebt && c.priorPendingTotal > 0 && (
-                      <p className="text-xs font-medium mt-0.5" style={{ color: STATUS.critical }}>
-                        + {formatCurrency(c.priorPendingTotal)} de fatura(s) anterior(es)
-                      </p>
-                    )}
-                  </div>
-                </div>
-                <div className="text-right shrink-0 max-w-[55%]">
-                  {isDebt ? (
-                    <>
-                      <p className={`text-sm font-semibold tabular-nums ${badge.done ? 'text-ink2 dark:text-ink2dk' : ''}`}>
-                        {formatCurrency(badge.done ? c.openInvoiceTotal : c.totalPending)}
-                      </p>
-                      {!badge.done && c.totalPending < c.openInvoiceTotal && (
-                        <p className="text-xs text-muted tabular-nums">de {formatCurrency(c.openInvoiceTotal)} no total</p>
-                      )}
-                      <p className="text-xs font-medium" style={{ color: badge.color }}>
-                        {badge.text}
-                      </p>
-                      {badge.note && (
-                        <p className="text-xs font-medium" style={{ color: badge.noteColor }}>
-                          {badge.note}
-                        </p>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-sm font-semibold tabular-nums">{formatCurrency(c.openInvoiceTotal)}</p>
-                      <p className="text-[11px] text-muted">gasto no período</p>
-                      {isBenefit && (
-                        <p
-                          className="text-xs font-medium"
-                          style={{
-                            color:
-                              benefitAvailable < 0
-                                ? STATUS.critical
-                                : benefitAvailable <= c.paymentMethod.creditLimit * 0.15
-                                  ? STATUS.warning
-                                  : STATUS.good,
-                          }}
-                        >
-                          {benefitAvailable < 0
-                            ? `excedeu em ${formatCurrency(Math.abs(benefitAvailable))}`
-                            : `sobram ${formatCurrency(benefitAvailable)} de ${formatCurrency(c.paymentMethod.creditLimit)}`}
-                        </p>
-                      )}
-                    </>
-                  )}
-                </div>
-              </button>
-
-              {isOpen && (
-                <div className="mt-2">
-                  {!personBucket || personBucket.items.length === 0 ? (
-                    <p className="text-xs text-muted pl-3 py-1">
-                      {isAll ? 'Sem gastos nessa fatura.' : 'Sem gastos dessa pessoa nessa fatura.'}
-                    </p>
-                  ) : (
-                    <>
-                      <p className="text-xs text-muted pl-3 mb-1">
-                        {isDebt
-                          ? personBucket.pending > 0
-                            ? `falta quitar ${formatCurrency(personBucket.pending)} de ${formatCurrency(personBucket.spent)}`
-                            : `tudo quitado (${formatCurrency(personBucket.spent)})`
-                          : `${formatCurrency(personBucket.spent)} no período`}
-                      </p>
-                      <ul className="space-y-1">
-                        {personBucket.items.map((item) => (
-                          <ItemRow
-                            key={item.id}
-                            item={item}
-                            onSettled={onSettled}
-                            personName={isAll ? item.personName : null}
-                            onEdit={setEditing}
-                            showSettle={isDebt}
-                          />
-                        ))}
-                      </ul>
-                    </>
-                  )}
-                </div>
+      {due.length + late.length > 0 ? (
+        <ul className="divide-y divide-black/5 dark:divide-white/10">
+          {late.length > 0 && (
+            <DueGroup title="Atrasado" status={{ text: 'faturas anteriores', color: STATUS.critical }}>
+              {late.map((v) => (
+                <CardRow key={v.card.id} {...rowProps('late', v)} amount={v.pending} wide />
+              ))}
+            </DueGroup>
+          )}
+          {groupByDueDate(due).map((g) => (
+            <DueGroup key={g.date} title={formatDateShort(g.date)} status={dueStatus(g.date)}>
+              {g.rows.length > 1 && (
+                <p className="flex justify-between gap-3 pt-2 pb-1 text-xs font-semibold text-muted">
+                  <span>{g.rows.length} faturas</span>
+                  <span className="tabular-nums pr-[18px]">{formatCurrency(g.total)}</span>
+                </p>
               )}
-            </li>
-          );
-        })}
-      </ul>
-      {emptyCount > 0 && (
-        <button type="button" onClick={() => setShowEmpty((v) => !v)} className="mt-2 py-1 text-sm font-medium text-accent">
-          {showEmpty ? 'Esconder os sem compras' : `Mostrar ${emptyCount} sem compras neste período`}
-        </button>
+              {g.rows.map((v) => (
+                <CardRow
+                  key={v.card.id}
+                  {...rowProps('due', v)}
+                  amount={v.pending}
+                  amountNote={v.pending < v.spent ? `de ${formatCurrency(v.spent)}` : null}
+                  notes={isAll && v.bill?.paid > 0 ? [{ text: `${formatCurrency(v.bill.paid)} já pagos`, color: STATUS.good }] : []}
+                  wide
+                />
+              ))}
+            </DueGroup>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-muted py-2">Nenhuma fatura em aberto neste mês.</p>
       )}
+
+      {done.length > 0 && (
+        <Section title="Quitadas" total={sumOf(done, 'spent')}>
+          {done.map((v) => (
+            <CardRow key={v.card.id} {...rowProps('done', v)} amount={v.spent} strongAmount={false} notes={doneNotes(v)} />
+          ))}
+        </Section>
+      )}
+
+      {instant.length > 0 && (
+        <Section title="Já pago na hora, sem fatura" total={sumOf(instant, 'spent')}>
+          {instant.map((v) => (
+            <CardRow
+              key={v.card.id}
+              {...rowProps('instant', v)}
+              amount={v.spent}
+              strongAmount={false}
+              notes={isAll ? [benefitNote(v)].filter(Boolean) : []}
+              showSettle={false}
+            />
+          ))}
+        </Section>
+      )}
+
+      {empty.length > 0 && <p className="mt-3 text-xs text-muted">Sem compras neste mês: {empty.map((c) => c.paymentMethod.name).join(', ')}.</p>}
 
       {editing && (
         <Modal title="Editar gasto" onClose={() => setEditing(null)}>
