@@ -40,7 +40,7 @@ const TABS = [
 const summaryCache = new Map();
 
 export default function Dashboard() {
-  const { paymentMethods, activePeople, reload: reloadAppData } = useAppData();
+  const { paymentMethods, reload: reloadAppData } = useAppData();
   const showToast = useToast();
   const navigate = useNavigate();
   const deleteExpense = useDeleteExpense();
@@ -139,10 +139,6 @@ export default function Dashboard() {
     reloadAppData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const totalPending = summary
-    ? summary.cardInvoices.reduce((s, c) => s + (c.totalPending || 0) + (c.priorPendingTotal || 0), 0)
-    : 0;
 
   // Roda uma gravação com o mesmo cuidado de sempre: trava o botão, avisa,
   // fecha a janela e atualiza o Painel.
@@ -246,18 +242,8 @@ export default function Dashboard() {
 
       {summary && tab === 'cartoes' && (
         <>
-          <Card
-            title="Vencimento dos cartões"
-            action={
-              totalPending > 0 && (
-                <span className="text-xs font-medium" style={{ color: STATUS.critical }}>
-                  {formatCurrency(totalPending)} pendente
-                </span>
-              )
-            }
-          >
-            <p className="text-xs text-muted -mt-2 mb-2">Escolha a pessoa e toque num cartão pra ver e quitar as compras dela.</p>
-            <CardDueList cardInvoices={summary.cardInvoices} people={activePeople} onSettled={load} />
+          <Card title="Vencimento dos cartões">
+            <CardDueList cardInvoices={summary.cardInvoices} onSettled={load} />
           </Card>
 
           <Card title="Limites de crédito">

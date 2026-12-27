@@ -5,6 +5,47 @@ const { cached } = require('./cache');
 const { materializePeriod } = require('./materialize');
 const { effectiveDate, periodLabelFor } = require('./billing');
 
+// Separa os lançamentos de um cartão por pessoa: a lista de compras de cada
+// uma, quanto gastou e quanto ainda falta quitar.
+function groupByPerson(expenses) {
+  const byPersonMap = new Map();
+  for (const e of expenses) {
+    const key = e.person.id;
+    if (!byPersonMap.has(key)) byPersonMap.set(key, { person: e.person, items: [], spent: 0, settled: 0 });
+    const bucket = byPersonMap.get(key);
+    bucket.items.push({
+      id: e.id,
+      description: e.description,
+      date: e.date,
+      amount: e.amount,
+      settledAt: e.settledAt,
+      personId: e.personId,
+      paymentMethodId: e.paymentMethodId,
+      categoryId: e.categoryId,
+      notes: e.notes,
+      billingDate: e.billingDate,
+      installmentNumber: e.installmentNumber,
+      installmentTotal: e.installmentTotal,
+      installmentGroupId: e.installmentGroupId,
+      recurringTemplateId: e.recurringTemplateId,
+      unpaid: e.unpaid,
+      payrollDeducted: e.payrollDeducted,
+    });
+    bucket.spent += e.amount;
+    if (e.settledAt) bucket.settled += e.amount;
+  }
+
+  return Array.from(byPersonMap.values())
+    .map(({ person, items, spent, settled }) => ({
+      person,
+      items,
+      spent: round2(spent),
+      settled: round2(settled),
+      pending: round2(Math.max(spent - settled, 0)),
+    }))
+    .sort((a, b) => b.pending - a.pending);
+}
+
 // Para cada cartão de crédito ativo (e também Pix/Flash, que não têm
 // fatura de verdade mas funcionam do mesmo jeito pra fins de "quem deve
 // quanto"), calcula o vencimento e a lista de compras do período
@@ -18,6 +59,7 @@ const { effectiveDate, periodLabelFor } = require('./billing');
 // quanto ainda está pendente de faturas ANTERIORES a esse período — pra
 // não fazer uma dívida antiga sumir só porque você navegou pro mês
 // seguinte, mas também sem inflar o total do período atual com ela.
+// priorByPerson traz essas compras atrasadas, separadas por pessoa.
 function getCardInvoices(monthParam) {
   return cached(`cards:${monthParam}:${periodLabelForDate(localNow())}`, () => computeCardInvoices(monthParam));
 }
@@ -53,13 +95,13 @@ async function computeCardInvoices(monthParam) {
     const expenses = expensesByCard.get(card.id);
 
     const matching = [];
-    let priorPendingTotal = 0;
+    const priorPending = [];
     for (const e of expenses) {
       const label = periodLabelFor(effectiveDate(e), card);
       if (label === monthParam) {
         matching.push(e);
       } else if (isCredit && label < monthParam && !e.settledAt) {
-        priorPendingTotal += e.amount;
+        priorPending.push(e);
       }
     }
     const total = matching.reduce((s, e) => s + e.amount, 0);
@@ -77,43 +119,7 @@ async function computeCardInvoices(monthParam) {
         : dueDateForPeriodLabel(monthParam, dueDay)
       : dueDateForPeriodLabel(monthParam, dueDay);
 
-    const byPersonMap = new Map();
-    for (const e of matching) {
-      const key = e.person.id;
-      if (!byPersonMap.has(key)) byPersonMap.set(key, { person: e.person, items: [], spent: 0, settled: 0 });
-      const bucket = byPersonMap.get(key);
-      bucket.items.push({
-        id: e.id,
-        description: e.description,
-        date: e.date,
-        amount: e.amount,
-        settledAt: e.settledAt,
-        personId: e.personId,
-        paymentMethodId: e.paymentMethodId,
-        categoryId: e.categoryId,
-        notes: e.notes,
-        billingDate: e.billingDate,
-        installmentNumber: e.installmentNumber,
-        installmentTotal: e.installmentTotal,
-        installmentGroupId: e.installmentGroupId,
-        recurringTemplateId: e.recurringTemplateId,
-        unpaid: e.unpaid,
-        payrollDeducted: e.payrollDeducted,
-      });
-      bucket.spent += e.amount;
-      if (e.settledAt) bucket.settled += e.amount;
-    }
-
-    const byPerson = Array.from(byPersonMap.values())
-      .map(({ person, items, spent, settled }) => ({
-        person,
-        items,
-        spent: round2(spent),
-        settled: round2(settled),
-        pending: round2(Math.max(spent - settled, 0)),
-      }))
-      .sort((a, b) => b.pending - a.pending);
-
+    const byPerson = groupByPerson(matching);
     const effectiveCard = dynamicLimits.has(card.id) ? { ...card, creditLimit: dynamicLimits.get(card.id) } : card;
 
     results.push({
@@ -122,7 +128,8 @@ async function computeCardInvoices(monthParam) {
       openInvoiceTotal: round2(total),
       itemCount: matching.length,
       totalPending: round2(byPerson.reduce((s, p) => s + p.pending, 0)),
-      priorPendingTotal: round2(priorPendingTotal),
+      priorPendingTotal: round2(priorPending.reduce((s, e) => s + e.amount, 0)),
+      priorByPerson: groupByPerson(priorPending),
       byPerson,
     });
   }
