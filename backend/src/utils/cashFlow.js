@@ -63,6 +63,8 @@ async function computeCashOverview() {
     description: e.description,
     amount: e.amount,
     date: e.date,
+    installmentNumber: e.installmentNumber,
+    installmentTotal: e.installmentTotal,
     paymentMethod: { id: e.paymentMethod.id, name: e.paymentMethod.name },
   }));
   const separateTotal = round2(sum(separateItems, 'amount'));

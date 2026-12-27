@@ -1,23 +1,35 @@
-import { formatDateShort, formatMonthLabel } from './format';
+import { formatDateShort, formatMonthLabel, toInputDate, toInputMonth } from './format';
 
 const clampDay = (y, m, day) => Math.min(day, new Date(Date.UTC(y, m + 1, 0)).getUTCDate());
 
-// Em qual fatura uma compra cai — espelha backend/src/utils/billing.js, só
-// pra avisar na hora de lançar. `date` é "YYYY-MM-DD"; `billingMonth`
-// ("YYYY-MM") é a "fatura prevista" escolhida à mão, se houver.
-export function invoiceHint(method, date, billingMonth) {
-  if (method?.type !== 'CREDIT_CARD' || !date) return null;
-  const [y, m, d] = (billingMonth ? `${billingMonth}-01` : date).split('-').map(Number);
+// Vencimento da fatura em que um gasto cai — espelha
+// backend/src/utils/billing.js. As datas são "YYYY-MM-DD"; `billingDate` é a
+// data de cobrança do gasto, se ele tiver uma diferente da compra.
+function invoiceDue(method, date, billingDate) {
+  const [y, m, d] = (billingDate || date).split('-').map(Number);
   let due;
-  if (method.dueDateFollowsPurchase) {
-    const shift = billingMonth ? 0 : 1;
+  if (method?.dueDateFollowsPurchase) {
+    const shift = billingDate ? 0 : 1;
     const first = new Date(Date.UTC(y, m - 1 + shift, 1));
     due = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), clampDay(first.getUTCFullYear(), first.getUTCMonth(), d)));
   } else {
-    const dueDay = method.dueDay || 10;
+    const dueDay = method?.dueDay || 10;
     const shift = d <= clampDay(y, m - 1, dueDay) ? 0 : 1;
     const first = new Date(Date.UTC(y, m - 1 + shift, 1));
     due = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), clampDay(first.getUTCFullYear(), first.getUTCMonth(), dueDay)));
   }
+  return due;
+}
+
+// Mês ("YYYY-MM") da fatura de um gasto já lançado.
+export function invoiceMonth(method, expense) {
+  const billingDate = expense.billingDate ? toInputDate(expense.billingDate) : null;
+  return toInputMonth(invoiceDue(method, toInputDate(expense.date), billingDate));
+}
+
+// Aviso de em qual fatura a compra cai, na hora de lançar ou editar.
+export function invoiceHint(method, date, billingDate) {
+  if (method?.type !== 'CREDIT_CARD' || !date) return null;
+  const due = invoiceDue(method, date, billingDate);
   return `Cai na fatura de ${formatMonthLabel(due.toISOString().slice(0, 7)).toLowerCase()} (vence ${formatDateShort(due)})`;
 }

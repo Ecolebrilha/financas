@@ -1,7 +1,7 @@
 const express = require('express');
 const prisma = require('../db');
-const { createExpenseWithInstallments } = require('../utils/installments');
-const { billingDateWhere, matchesInvoicePeriod } = require('../utils/billing');
+const { createExpenseWithInstallments, purchaseDateUpdates } = require('../utils/installments');
+const { billingDateWhere, effectiveDate, matchesInvoicePeriod } = require('../utils/billing');
 const { materializePeriod } = require('../utils/materialize');
 const { getExpenseSuggestions } = require('../utils/suggestions');
 const { addMonths } = require('../utils/dates');
@@ -149,6 +149,8 @@ router.post('/', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   const body = req.body;
+  const existing = await prisma.expense.findUnique({ where: { id: req.params.id }, include: { paymentMethod: true } });
+  if (!existing) return res.status(404).json({ error: 'Gasto não encontrado' });
   const data = {};
   if (body.description !== undefined) data.description = String(body.description).trim();
   if (body.amount !== undefined) {
@@ -169,12 +171,15 @@ router.put('/:id', async (req, res) => {
     // o cartão mudaram — se o cartão (novo ou o já existente) for do tipo
     // dueDateFollowsPurchase, recalcula a billingDate automática em vez
     // de deixá-la desatualizada.
-    const existing = await prisma.expense.findUnique({ where: { id: req.params.id } });
-    if (existing) {
-      const paymentMethodId = data.paymentMethodId ?? existing.paymentMethodId;
-      const paymentMethod = await prisma.paymentMethod.findUnique({ where: { id: paymentMethodId } });
-      if (paymentMethod?.dueDateFollowsPurchase) {
+    const paymentMethodId = data.paymentMethodId ?? existing.paymentMethodId;
+    const paymentMethod = await prisma.paymentMethod.findUnique({ where: { id: paymentMethodId } });
+    if (paymentMethod?.dueDateFollowsPurchase) {
+      if (!existing.installmentGroupId) {
         data.billingDate = addMonths(data.date ?? existing.date, 1);
+      } else if (!existing.paymentMethod.dueDateFollowsPurchase) {
+        // Parcela: a data é a da compra, igual em todas, então o mês sai da
+        // fatura em que ela já está — e só quando o cartão mudou de tipo.
+        data.billingDate = addMonths(effectiveDate(existing), 1);
       }
     }
   }
@@ -185,9 +190,19 @@ router.put('/:id', async (req, res) => {
     data.installmentTotal = body.installmentTotal ? Number(body.installmentTotal) : null;
   }
 
+  // Parcelamento é uma compra só: corrigir a data vale pra todas as parcelas.
+  const newPurchaseDate =
+    existing.installmentGroupId && data.date && data.date.getTime() !== existing.date.getTime() ? data.date : null;
+
   try {
-    const expense = await prisma.expense.update({ where: { id: req.params.id }, data, include: INCLUDE });
-    res.json(expense);
+    const groupUpdates = newPurchaseDate
+      ? await purchaseDateUpdates(existing.installmentGroupId, newPurchaseDate, { recalcInvoices: !!body.recalcInvoices })
+      : [];
+    const saved = await prisma.$transaction([
+      ...groupUpdates,
+      prisma.expense.update({ where: { id: req.params.id }, data, include: INCLUDE }),
+    ]);
+    res.json(saved[saved.length - 1]);
   } catch (e) {
     res.status(404).json({ error: 'Gasto não encontrado' });
   }

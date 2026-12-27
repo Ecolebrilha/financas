@@ -5,6 +5,7 @@ import { useConfirm } from '../context/ConfirmContext';
 import { useDeleteExpense } from '../hooks/useDeleteExpense';
 import { categoricalColor, STATUS } from '../lib/colors';
 import { formatCurrency, formatDate, formatMonthLabel } from '../lib/format';
+import { invoiceMonth } from '../lib/invoice';
 import Modal from './Modal';
 import ExpenseEditForm from './ExpenseEditForm';
 import PaymentForm from './PaymentForm';
@@ -296,7 +297,7 @@ export default function PersonBreakdown({ data, expenses, payments, month, onCha
                   </p>
                   <p className="text-xs text-muted truncate">
                     {formatDate(e.date)} · {e.category?.name} · {e.paymentMethod?.name}
-                    {e.billingDate ? ` · fatura ${formatDate(e.billingDate)}` : ''}
+                    {e.billingDate ? ` · fatura ${invoiceMonth(e.paymentMethod, e).split('-').reverse().join('/')}` : ''}
                   </p>
                 </div>
                 <span

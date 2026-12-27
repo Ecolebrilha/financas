@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { useAppData } from '../context/AppDataContext';
 import { TextField, NumberField, MoneyField, DateField, MonthField, TextAreaField, SelectField, PrimaryButton } from './fields';
 import PersonPicker from './PersonPicker';
-import { toInputDate, toInputMonth } from '../lib/format';
-import { invoiceHint } from '../lib/invoice';
+import { toInputDate } from '../lib/format';
+import { invoiceHint, invoiceMonth } from '../lib/invoice';
 
 // Itens ativos + o atual do gasto, mesmo que ele tenha sido inativado
 // depois (senão o select mostraria outro nome no lugar).
@@ -11,12 +11,16 @@ const withCurrent = (all, id) => all.filter((x) => x.active || x.id === id);
 
 export default function ExpenseEditForm({ expense, onSave, onCancel, onDelete, saving }) {
   const { people, categories, paymentMethods } = useAppData();
-  const initialBilling = expense.billingDate ? toInputMonth(expense.billingDate) : '';
+  const initialDate = toInputDate(expense.date);
+  const initialBilling = expense.billingDate
+    ? invoiceMonth(paymentMethods.find((pm) => pm.id === expense.paymentMethodId), expense)
+    : '';
   const [form, setForm] = useState({
     description: expense.description,
     amount: String(Math.abs(expense.amount)),
     isRefund: expense.amount < 0,
-    date: toInputDate(expense.date),
+    date: initialDate,
+    recalcInvoices: false,
     personId: expense.personId,
     paymentMethodId: expense.paymentMethodId,
     categoryId: expense.categoryId,
@@ -29,7 +33,7 @@ export default function ExpenseEditForm({ expense, onSave, onCancel, onDelete, s
   });
   // O que é raro fica recolhido, a não ser que este gasto já use algo dali.
   const [showMore, setShowMore] = useState(
-    !!(expense.billingDate || expense.notes || expense.unpaid || expense.payrollDeducted || expense.amount < 0),
+    !!((expense.billingDate && !expense.installmentGroupId) || expense.notes || expense.unpaid || expense.payrollDeducted || expense.amount < 0),
   );
 
   // Só Pix/Débito faz sentido como "ainda não paguei" (cartão já vira fatura,
@@ -38,6 +42,18 @@ export default function ExpenseEditForm({ expense, onSave, onCancel, onDelete, s
   // mandar false por padrão desmarcaria sem querer.
   const selectedMethod = paymentMethods.find((pm) => pm.id === form.paymentMethodId);
   const canMarkUnpaid = selectedMethod?.type === 'PIX' || selectedMethod?.type === 'DEBIT_CARD';
+
+  // Parcelamento é uma compra só: a data vale pra todas as parcelas, e cada uma
+  // continua na fatura em que está, a não ser que a pessoa peça pra recalcular.
+  const groupDateChanged = !!expense.installmentGroupId && form.date !== initialDate;
+  // Data de cobrança pro aviso da fatura (a completa, se a fatura não mudou).
+  function hintBillingDate() {
+    if (form.billingDate !== initialBilling) return form.billingDate ? `${form.billingDate}-01` : '';
+    // Compra avulsa em cartão que vence 1 mês depois: a fatura segue a data.
+    if (selectedMethod?.dueDateFollowsPurchase && !expense.installmentGroupId) return '';
+    if (expense.billingDate) return toInputDate(expense.billingDate);
+    return groupDateChanged ? initialDate : '';
+  }
 
   const set = (field) => (e) => {
     const value = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
@@ -60,6 +76,7 @@ export default function ExpenseEditForm({ expense, onSave, onCancel, onDelete, s
       // Só manda se mudou: o mês não guarda o dia, e nos cartões que vencem 1
       // mês após a compra (ex: Renner) reenviar trocaria o vencimento pro dia 1.
       ...(form.billingDate !== initialBilling ? { billingDate: form.billingDate ? `${form.billingDate}-01` : null } : {}),
+      ...(groupDateChanged && form.recalcInvoices ? { recalcInvoices: true } : {}),
       ...(expense.unpaid !== undefined ? { unpaid: canMarkUnpaid && form.unpaid } : {}),
       ...(expense.payrollDeducted !== undefined ? { payrollDeducted: form.payrollDeducted } : {}),
     });
@@ -70,7 +87,7 @@ export default function ExpenseEditForm({ expense, onSave, onCancel, onDelete, s
       <TextField label="Descrição" value={form.description} onChange={set('description')} required />
       <div className="grid grid-cols-2 gap-3">
         <MoneyField label="Valor" min="0.01" value={form.amount} onChange={set('amount')} required />
-        <DateField label="Data" value={form.date} onChange={set('date')} required />
+        <DateField label={expense.installmentGroupId ? 'Data da compra' : 'Data'} value={form.date} onChange={set('date')} required />
       </div>
       <PersonPicker
         people={withCurrent(people, expense.personId)}
@@ -86,7 +103,9 @@ export default function ExpenseEditForm({ expense, onSave, onCancel, onDelete, s
             </option>
           ))}
         </SelectField>
-        <p className="text-xs text-muted mt-1">{invoiceHint(selectedMethod, form.date, form.billingDate)}</p>
+        {!(groupDateChanged && form.recalcInvoices) && (
+          <p className="text-xs text-muted mt-1">{invoiceHint(selectedMethod, form.date, hintBillingDate())}</p>
+        )}
       </div>
       <SelectField label="Categoria" value={form.categoryId} onChange={set('categoryId')} required>
         {withCurrent(categories, expense.categoryId).map((c) => (
@@ -102,7 +121,16 @@ export default function ExpenseEditForm({ expense, onSave, onCancel, onDelete, s
             <NumberField label="Parcela atual" min="1" step="1" value={form.installmentNumber} onChange={set('installmentNumber')} />
             <NumberField label="Total de parcelas" min="1" step="1" value={form.installmentTotal} onChange={set('installmentTotal')} />
           </div>
-          <p className="text-xs text-muted mt-1">O que você mudar aqui vale só pra esta parcela.</p>
+          <p className="text-xs text-muted mt-1">A data da compra vale pra todas as parcelas. O resto muda só nesta.</p>
+          {groupDateChanged && (
+            <label className="flex items-start gap-2 text-sm text-ink2 dark:text-ink2dk mt-2">
+              <input type="checkbox" checked={form.recalcInvoices} onChange={set('recalcInvoices')} className="h-4 w-4 mt-0.5" />
+              <span>
+                Recalcular também as faturas
+                <span className="block text-xs text-muted">Desmarcado, cada parcela continua na fatura em que já está.</span>
+              </span>
+            </label>
+          )}
         </div>
       )}
 
