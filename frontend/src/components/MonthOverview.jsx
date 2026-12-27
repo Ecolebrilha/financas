@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { formatCurrency } from '../lib/format';
 import { STATUS } from '../lib/colors';
+import { alreadyPaidExpenses } from '../lib/balance';
 import BalanceDetailModal from './BalanceDetailModal';
 
 // Mesmo padrão "tanque" das outras seções: a barra ilustra quanto da
@@ -18,6 +19,10 @@ import BalanceDetailModal from './BalanceDetailModal';
 // saldo (ou dívida) acumulado desde hoje — vindo de despesas fixas e
 // parcelas já lançadas em cada período no meio do caminho — com a
 // receita/gasto previstos do próprio período.
+//
+// No período em aberto a conta é a da Caixa (tem hoje + vai entrar − vai
+// sair), a mesma que "Ver detalhes" abre: `cashAdjustmentDetail` troca a
+// receita que já caiu pelo dinheiro que está na conta.
 export default function MonthOverview({
   expenses,
   expensesImmediate,
@@ -29,7 +34,6 @@ export default function MonthOverview({
   balance,
   isFuture,
   paidExcluded,
-  cashAdjustment,
   cashAdjustmentDetail,
   abatements,
   paymentsList,
@@ -44,13 +48,18 @@ export default function MonthOverview({
   const isNegative = headline < 0;
   const canShowDetail = incomesList != null && expensesList != null;
 
+  const cash = paidExcluded ? cashAdjustmentDetail : null;
+  const ownIncoming = cash ? incomeRegular - cash.receivedIncomesTotal + cash.flashCarry : incomeRegular;
+  const moneyIn = cash ? cash.accountBalance + ownIncoming + incomeFromOthers : income;
+  const moneyOut = cash ? expenses + cash.separateTotal : expenses;
+
   let fillWidth;
   let color;
-  if (income <= 0) {
-    fillWidth = expenses > 0 ? 100 : 0;
-    color = expenses > 0 ? STATUS.critical : STATUS.good;
+  if (moneyIn <= 0) {
+    fillWidth = moneyOut > 0 ? 100 : 0;
+    color = moneyOut > 0 ? STATUS.critical : STATUS.good;
   } else {
-    const percentSpent = (expenses / income) * 100;
+    const percentSpent = (moneyOut / moneyIn) * 100;
     if (percentSpent > 100) {
       fillWidth = 100;
       color = STATUS.critical;
@@ -60,13 +69,26 @@ export default function MonthOverview({
     }
   }
 
-  const lines = [
-    [`Já pago em Pix, débito ou Flash${paidExcluded ? ' (fora da conta)' : ''}`, expensesImmediate],
-    ['Seu cartão a vencer', expensesCard],
-    ['Abatimentos dos outros, que você cobre na fatura', abatements],
-    ['Salário e outras receitas', incomeRegular],
-    ['A receber dos outros (Pix/Flash)', incomeFromOthers],
-  ].filter(([, value]) => value > 0);
+  const abatementsLine = ['Abatimentos dos outros, que você cobre na fatura', abatements];
+  const lines = (
+    cash
+      ? [
+          ['Na conta', cash.accountBalance],
+          ['Flash e receitas que vão cair', ownIncoming],
+          ['A receber dos outros (Pix/Flash)', incomeFromOthers],
+          ['Seu cartão a vencer', expensesCard],
+          abatementsLine,
+          ['Separado pra pagar por fora', cash.separateTotal],
+          ['Já pago na hora (não entra na conta)', alreadyPaidExpenses(expensesList || []).reduce((s, e) => s + e.amount, 0)],
+        ]
+      : [
+          ['Já pago em Pix, débito ou Flash', expensesImmediate],
+          ['Seu cartão a vencer', expensesCard],
+          abatementsLine,
+          ['Salário e outras receitas', incomeRegular],
+          ['A receber dos outros (Pix/Flash)', incomeFromOthers],
+        ]
+  ).filter(([, value]) => Math.abs(value) >= 0.005);
 
   return (
     <div>
@@ -94,8 +116,8 @@ export default function MonthOverview({
         <div className="h-full rounded-full" style={{ width: `${fillWidth}%`, backgroundColor: color }} />
       </div>
       <div className="flex items-center justify-between mt-1.5 text-xs font-medium">
-        <span style={{ color: STATUS.critical }}>Seus gastos {formatCurrency(expenses)}</span>
-        <span style={{ color: STATUS.good }}>Receita {formatCurrency(income)}</span>
+        <span style={{ color: STATUS.critical }}>{cash ? 'Vai sair' : 'Seus gastos'} {formatCurrency(moneyOut)}</span>
+        <span style={{ color: STATUS.good }}>{cash ? 'Tem e vai entrar' : 'Receita'} {formatCurrency(moneyIn)}</span>
       </div>
       <dl className="mt-3 space-y-1 text-xs text-muted">
         {lines.map(([label, value]) => (
@@ -109,7 +131,9 @@ export default function MonthOverview({
         <p className="text-xs mt-2" style={{ color: STATUS.critical }}>
           {isFuture
             ? `Projeção fica ${formatCurrency(Math.abs(headline))} negativa`
-            : `Você gastou ${formatCurrency(Math.abs(balance))} a mais do que recebeu neste mês`}
+            : cash
+              ? `Vai faltar ${formatCurrency(Math.abs(balance))} até o fim do período`
+              : `Você gastou ${formatCurrency(Math.abs(balance))} a mais do que recebeu neste mês`}
           {' — pra cobrir, precisaria puxar '}
           {formatCurrency(Math.abs(headline))}
           {' do limite do cartão.'}
@@ -132,7 +156,7 @@ export default function MonthOverview({
           expenses={expensesList}
           owedByPerson={owedByPerson}
           payments={paymentsList}
-          totals={{ income, incomeRegular, incomeFromOthers, expenses, expensesImmediate, expensesCard, balance, paidExcluded, cashAdjustment, cashAdjustmentDetail, abatements }}
+          totals={{ income, incomeRegular, incomeFromOthers, expenses, expensesImmediate, expensesCard, balance, paidExcluded, abatements, isFuture, projectedBalance, carryOver }}
         />
       )}
     </div>
