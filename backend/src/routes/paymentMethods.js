@@ -42,6 +42,13 @@ router.get('/:id/used-limit-detail', async (req, res) => {
   res.json(detail);
 });
 
+// "Não, usar o limite acima" chega do formulário como texto vazio: grava
+// null, que é o que o resto do código entende como cartão sem receita ligada.
+router.use((req, res, next) => {
+  if (req.body?.creditLimitIncomeType === '') req.body.creditLimitIncomeType = null;
+  next();
+});
+
 router.use(
   simpleCrudRouter('paymentMethod', {
     fields: [
