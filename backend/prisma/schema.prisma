@@ -99,6 +99,23 @@ model PaymentMethod {
   expenses          Expense[]
   recurringExpenses RecurringExpense[]
   invoicePayments   InvoicePayment[]
+  dueDateChanges    DueDateChange[]
+}
+
+// Vencimento mudado só numa fatura (ex: o dia 10 caiu no sábado e o banco
+// passou pra segunda, 12). Muda só a data em que ela vence: as compras
+// continuam na mesma fatura e o cartão continua com o dueDay dele.
+// `originalDate` é o vencimento de sempre daquela fatura e serve de chave,
+// porque um cartão com `dueDateFollowsPurchase` tem vários no mesmo mês.
+model DueDateChange {
+  id              String        @id @default(cuid())
+  paymentMethodId String
+  paymentMethod   PaymentMethod @relation(fields: [paymentMethodId], references: [id])
+  originalDate    DateTime
+  dueDate         DateTime
+  createdAt       DateTime      @default(now())
+
+  @@unique([paymentMethodId, originalDate])
 }
 
 model RecurringExpense {

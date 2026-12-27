@@ -28,9 +28,11 @@ export function invoiceMonth(method, expense) {
   return toInputMonth(invoiceDue(method, toInputDate(expense.date), billingDate));
 }
 
-// Aviso de em qual fatura a compra cai, na hora de lançar ou editar.
+// Aviso de em qual fatura a compra cai, na hora de lançar ou editar. A data é
+// a que vale pra essa fatura, se você mudou o vencimento só dela.
 export function invoiceHint(method, date, billingDate) {
   if (method?.type !== 'CREDIT_CARD' || !date) return null;
   const due = invoiceDue(method, date, billingDate);
-  return `Cai na fatura de ${formatMonthLabel(due.toISOString().slice(0, 7)).toLowerCase()} (vence ${formatDateShort(due)})`;
+  const change = method.dueDateChanges?.find((c) => toInputDate(c.originalDate) === toInputDate(due));
+  return `Cai na fatura de ${formatMonthLabel(toInputMonth(due)).toLowerCase()} (vence ${formatDateShort(change?.dueDate || due)})`;
 }

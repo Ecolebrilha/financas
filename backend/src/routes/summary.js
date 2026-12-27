@@ -82,7 +82,7 @@ router.get('/', async (req, res) => {
   const cardInvoices = invoices.map((c) => {
     const b = billByCard.get(c.paymentMethod.id);
     const pick = (x) => (x ? { total: x.total, paid: x.paid, remaining: x.remaining, paidAt: x.paidAt, lateDays: x.lateDays } : null);
-    const dues = c.dues.map((d) => ({ ...d, bill: pick(b?.dues.find((x) => x.dueDate.getTime() === d.dueDate.getTime())) }));
+    const dues = c.dues.map((d) => ({ ...d, bill: pick(b?.dues.find((x) => x.originalDueDate.getTime() === d.originalDueDate.getTime())) }));
     return { ...c, dues, bill: pick(b) };
   });
 

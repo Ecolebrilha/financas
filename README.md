@@ -142,6 +142,12 @@ Se algum cartão tiver um fechamento bem diferente do vencimento, dá pra
 ajustar a lógica depois — por ora ela cobre bem o caso descrito (a maioria
 vence dia 10, exceção do cartão do tio no dia 2).
 
+Quando o banco muda a data de **uma fatura só** (ex: o dia 10 caiu no
+sábado e ela vence na segunda, 12), use "Mudar vencimento" em Painel →
+Cartões ou em Contas do mês. Muda só o vencimento daquela fatura: as
+compras continuam nela, os totais não mudam e os outros meses seguem o dia
+cadastrado no cartão.
+
 O **Painel mensal** também navega por esse período de fatura (dia 11 de
 um mês até dia 10 do seguinte), em vez de mês civil — assim os totais de
 gasto/receita/saldo do painel refletem o ciclo real de pagamento, não o

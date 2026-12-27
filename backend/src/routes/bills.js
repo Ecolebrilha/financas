@@ -19,7 +19,7 @@ async function syncSettled(month, paymentMethodId, stamp) {
   const isPaid = (due, personId) =>
     paidPeople.has(personId) ||
     card.dues.some(
-      (d) => d.dueDate.getTime() === due.dueDate.getTime() && d.people.some((p) => p.personId === personId && p.remaining <= 0.009),
+      (d) => d.originalDueDate.getTime() === due.originalDueDate.getTime() && d.people.some((p) => p.personId === personId && p.remaining <= 0.009),
     );
   const ids = (invoice?.dues || [])
     .flatMap((due) => due.byPerson.filter((b) => isPaid(due, b.person.id)))
@@ -73,6 +73,45 @@ router.delete('/payments/:id', async (req, res) => {
   } catch {
     res.status(404).json({ error: 'Pagamento não encontrado' });
   }
+});
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Folga pra feriado emendado ou acordo com o banco, sem deixar passar um ano
+// ou mês digitado errado.
+const MAX_SHIFT_DAYS = 31;
+
+// "YYYY-MM-DD" -> Date (dia civil em UTC), ou null se a data não existe.
+function parseDay(text) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text || '')) return null;
+  const date = new Date(`${text}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(text) ? date : null;
+}
+
+// Muda o vencimento de uma fatura só (ver DueDateChange no schema). Mandar de
+// volta a data original desfaz.
+router.put('/due-date', async (req, res) => {
+  const { paymentMethodId } = req.body || {};
+  const originalDate = parseDay(req.body?.originalDueDate);
+  const dueDate = parseDay(req.body?.dueDate);
+  if (!paymentMethodId || !originalDate || !dueDate) {
+    return res.status(400).json({ error: 'paymentMethodId, originalDueDate e dueDate (YYYY-MM-DD) são obrigatórios' });
+  }
+  if (Math.abs(dueDate - originalDate) > MAX_SHIFT_DAYS * DAY_MS) {
+    return res.status(400).json({ error: `O novo vencimento precisa ficar a até ${MAX_SHIFT_DAYS} dias do original` });
+  }
+  const card = await prisma.paymentMethod.findUnique({ where: { id: paymentMethodId } });
+  if (card?.type !== 'CREDIT_CARD') return res.status(404).json({ error: 'Cartão não encontrado' });
+
+  if (dueDate.getTime() === originalDate.getTime()) {
+    await prisma.dueDateChange.deleteMany({ where: { paymentMethodId, originalDate } });
+  } else {
+    await prisma.dueDateChange.upsert({
+      where: { paymentMethodId_originalDate: { paymentMethodId, originalDate } },
+      create: { paymentMethodId, originalDate, dueDate },
+      update: { dueDate },
+    });
+  }
+  res.json({ paymentMethodId, originalDueDate: originalDate, dueDate });
 });
 
 module.exports = router;

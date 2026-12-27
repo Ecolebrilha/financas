@@ -18,7 +18,7 @@ function buildSlots(dues, shares) {
   for (const { personId } of shares) {
     const own = dues.map((d) => ({
       personId,
-      dueDate: d.dueDate,
+      due: d,
       share: round2(sum((d.byPerson.find((b) => b.person.id === personId)?.items || []).filter((i) => !i.payrollDeducted), 'amount')),
       paid: 0,
     }));
@@ -37,7 +37,7 @@ function buildSlots(dues, shares) {
 // primeiro o que foi pago em nome de alguém (até a parte dele), e o resto
 // (ou o que foi pago sem dono) na proporção do que cada um ainda deve. Com
 // mais de um vencimento, cobre sempre o mais próximo antes.
-function allocate(slots, payments) {
+function allocate(slots, dues, payments) {
   let pool = 0;
   for (const p of payments) {
     let left = p.amount;
@@ -48,8 +48,8 @@ function allocate(slots, payments) {
     }
     pool += left;
   }
-  for (const time of [...new Set(slots.map((s) => s.dueDate.getTime()))].sort((a, b) => a - b)) {
-    const open = slots.filter((s) => s.dueDate.getTime() === time);
+  for (const due of dues) {
+    const open = slots.filter((s) => s.due === due);
     const openTotal = sum(open.map((s) => ({ rest: s.share - s.paid })), 'rest');
     if (pool <= 0) break;
     if (openTotal <= 0) continue;
@@ -75,17 +75,18 @@ function settlementOf(payments, total, dueDate) {
 }
 
 // Cada vencimento da fatura: quanto é, quanto já foi pago e quem ainda deve.
-function buildDues(slots, payments) {
-  const times = [...new Set(slots.map((s) => s.dueDate.getTime()))].sort((a, b) => a - b);
+function buildDues(slots, dues, payments) {
   let dueSoFar = 0;
-  return times.map((time) => {
-    const own = slots.filter((s) => s.dueDate.getTime() === time);
-    const dueDate = new Date(time);
+  return dues.flatMap((due) => {
+    const own = slots.filter((s) => s.due === due);
+    if (own.length === 0) return [];
+    const { dueDate, originalDueDate } = due;
     const total = round2(sum(own, 'share'));
     const paid = round2(sum(own, 'paid'));
     dueSoFar += total;
     return {
       dueDate,
+      originalDueDate,
       total,
       paid,
       remaining: round2(Math.max(total - paid, 0)),
@@ -118,8 +119,8 @@ async function getBills(monthParam) {
       const total = round2(sum(shares, 'share'));
       const payments = invoicePayments.filter((p) => p.paymentMethodId === c.paymentMethod.id);
       const slots = buildSlots(c.dues, shares);
-      allocate(slots, payments);
-      const dues = buildDues(slots, payments);
+      allocate(slots, c.dues, payments);
+      const dues = buildDues(slots, c.dues, payments);
       // O vencimento da conta é o próximo ainda em aberto.
       const dueDate = (dues.find((d) => d.remaining > 0) || dues[dues.length - 1])?.dueDate || c.nextDueDate;
       const peopleRows = shares

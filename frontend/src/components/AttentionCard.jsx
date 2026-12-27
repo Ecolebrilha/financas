@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import { useAppData } from '../context/AppDataContext';
 import { IconAlert, IconChevronRight } from './icons';
 import { STATUS } from '../lib/colors';
-import { formatCurrency, toInputDate, todayInput } from '../lib/format';
+import { formatCurrency, shiftMonthKey, toInputDate, todayInput } from '../lib/format';
 
 const DUE_SOON_DAYS = 7;
 const STALE_BALANCE_DAYS = 3;
@@ -23,6 +23,8 @@ function dueText(days) {
 export default function AttentionCard({ summary, bills, month, reloadKey }) {
   const { paymentMethods } = useAppData();
   const [budgets, setBudgets] = useState(null);
+  const [priorBills, setPriorBills] = useState(null);
+  const priorMonth = shiftMonthKey(month, -1);
 
   useEffect(() => {
     let stale = false;
@@ -30,29 +32,38 @@ export default function AttentionCard({ summary, bills, month, reloadKey }) {
       .get(month)
       .then((b) => !stale && setBudgets(b))
       .catch(() => {});
+    api.bills
+      .get(priorMonth)
+      .then((b) => !stale && setPriorBills(b))
+      .catch(() => {});
     return () => {
       stale = true;
     };
-  }, [month, reloadKey]);
+  }, [month, priorMonth, reloadKey]);
 
   const today = todayInput();
   const alerts = [];
 
-  for (const c of bills?.cards || []) {
-    // Um aviso por vencimento (a Renner tem mais de um no mês).
-    for (const due of c.dues || [c]) {
-      const dueDate = toInputDate(due.dueDate);
-      const days = daysBetween(today, dueDate);
-      if (due.remaining > 0 && days <= DUE_SOON_DAYS) {
-        alerts.push({
-          key: `bill-${c.id}-${dueDate}`,
-          urgent: days <= 2,
-          text: `${c.name} ${dueText(days)}: falta ${formatCurrency(due.remaining)}`,
-          href: '#contas',
-        });
+  function addBills(cards, isDue, target) {
+    for (const c of cards || []) {
+      // Um aviso por vencimento (a Renner tem mais de um no mês).
+      for (const due of c.dues || [c]) {
+        const days = daysBetween(today, toInputDate(due.dueDate));
+        if (due.remaining > 0 && isDue(days)) {
+          alerts.push({
+            key: `bill-${c.id}-${toInputDate(due.originalDueDate || due.dueDate)}`,
+            urgent: days <= 2,
+            text: `${c.name} ${dueText(days)}: falta ${formatCurrency(due.remaining)}`,
+            ...target,
+          });
+        }
       }
     }
   }
+  // No dia 11 o Painel já vira pra fatura seguinte, mas a anterior pode vencer
+  // depois disso (vencimento mudado pro dia 12, cartão que vence dia 15).
+  addBills(priorBills?.cards, (days) => days >= 0 && days <= DUE_SOON_DAYS, { to: `/dashboard?mes=${priorMonth}` });
+  addBills(bills?.cards, (days) => days <= DUE_SOON_DAYS, { href: '#contas' });
 
   const account = summary.totals.cashAdjustmentDetail;
   if (account) {
