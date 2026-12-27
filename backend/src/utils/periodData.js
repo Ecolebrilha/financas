@@ -87,7 +87,11 @@ async function computePeriodData(monthParam) {
   // uma cópia ajustada só pra esse cálculo e pro "De onde vem esse
   // número" — a receita bruta real (`incomes`) continua intacta em
   // Receitas fixas/Mais → Receitas.
-  const linkedCards = await prisma.paymentMethod.findMany({ where: { creditLimitIncomeType: { not: null } } });
+  // Texto vazio também é "sem ligação": o formulário de cartões gravava ''
+  // e o limite de um cartão comum entrava na Caixa como se fosse saldo.
+  const linkedCards = await prisma.paymentMethod.findMany({
+    where: { AND: [{ creditLimitIncomeType: { not: null } }, { creditLimitIncomeType: { not: '' } }] },
+  });
   let incomesForBalance = incomes;
   let linkedCardDetails = [];
   if (linkedCards.length > 0) {
