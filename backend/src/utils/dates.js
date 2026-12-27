@@ -61,6 +61,11 @@ function addMonths(date, n) {
   return result;
 }
 
+// Quantos meses civis separam duas datas ("2026-12-15" e "2027-02-01" -> 2).
+function monthsBetween(from, to) {
+  return (to.getUTCFullYear() - from.getUTCFullYear()) * 12 + to.getUTCMonth() - from.getUTCMonth();
+}
+
 function sameDay(a, b) {
   if (!a || !b) return false;
   return (
@@ -149,6 +154,7 @@ module.exports = {
   localNow,
   shiftMonthKey,
   addMonths,
+  monthsBetween,
   sameDay,
   lastBusinessDayOfMonth,
   invoiceDueDateForExpense: dueDateOnOrAfter,

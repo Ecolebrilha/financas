@@ -1,10 +1,12 @@
 const crypto = require('crypto');
 const prisma = require('../db');
-const { addMonths, startOfMonth, localNow } = require('./dates');
+const { addMonths, monthsBetween, sameDay, startOfMonth, localNow } = require('./dates');
+const { effectiveDate } = require('./billing');
 const { cached } = require('./cache');
 
 // Cria um gasto único, ou, se for parcelado com geração automática marcada,
 // cria uma linha por parcela (mês a mês) compartilhando installmentGroupId.
+// Todas guardam a data real da compra; o que anda mês a mês é a billingDate.
 async function createExpenseWithInstallments(data) {
   const { installmentTotal, installmentNumber, generateFuture, date, billingDate, ...rest } = data;
 
@@ -29,11 +31,11 @@ async function createExpenseWithInstallments(data) {
     const monthsAhead = n - startNumber;
     rows.push({
       ...rest,
-      date: addMonths(date, monthsAhead),
-      // A fatura prevista informada vale só pra parcela que ela foi
-      // preenchida (a atual); as futuras seguem a mesma progressão
-      // mensal, senão todas cairiam empilhadas na fatura da primeira.
-      billingDate: billingDate ? addMonths(billingDate, monthsAhead) : null,
+      date,
+      // A fatura prevista informada (ou, sem ela, a data da compra) vale só
+      // pra parcela atual; as futuras seguem a progressão mensal, senão
+      // todas cairiam empilhadas na fatura da primeira.
+      billingDate: monthsAhead > 0 ? addMonths(billingDate || date, monthsAhead) : billingDate || null,
       installmentGroupId: groupId,
       installmentNumber: n,
       installmentTotal: total,
@@ -47,8 +49,24 @@ async function createExpenseWithInstallments(data) {
   });
 }
 
+// Corrige a data da compra em todas as parcelas do grupo. Por padrão cada
+// parcela continua na fatura em que já está. Com `recalcInvoices` (a compra foi
+// lançada no dia errado), as faturas acompanham a data nova, mantendo a
+// distância em meses; fatura prevista escolhida à mão (dia 1) não se mexe.
+// Devolve as gravações, pra quem chama rodar numa transação só.
+async function purchaseDateUpdates(installmentGroupId, date, { recalcInvoices = false } = {}) {
+  const rows = await prisma.expense.findMany({ where: { installmentGroupId }, orderBy: { installmentNumber: 'asc' } });
+  const oldDate = rows[0].date;
+  return rows.map((row) => {
+    let billingDate = effectiveDate(row);
+    const chosenByHand = row.billingDate?.getUTCDate() === 1 && oldDate.getUTCDate() !== 1;
+    if (recalcInvoices && !chosenByHand) billingDate = addMonths(date, monthsBetween(oldDate, billingDate));
+    return prisma.expense.update({ where: { id: row.id }, data: { date, billingDate: sameDay(billingDate, date) ? null : billingDate } });
+  });
+}
+
 // Lista, por grupo de parcelamento, quanto ainda falta pagar (parcelas com
-// data no mês atual ou em meses futuros) e quando termina.
+// fatura no mês atual ou em meses futuros) e quando termina.
 function getOpenInstallmentGroups(referenceDate) {
   if (referenceDate) return computeOpenInstallmentGroups(referenceDate);
   const now = localNow();
@@ -72,7 +90,7 @@ async function computeOpenInstallmentGroups(referenceDate = localNow()) {
 
   const result = [];
   for (const [groupId, items] of groups) {
-    const remaining = items.filter((i) => i.date >= refStart);
+    const remaining = items.filter((i) => effectiveDate(i) >= refStart);
     if (remaining.length === 0) continue;
     const last = items[items.length - 1];
     const first = items[0];
@@ -91,11 +109,11 @@ async function computeOpenInstallmentGroups(referenceDate = localNow()) {
       installmentsPaid: first.installmentTotal - remaining.length,
       installmentsRemaining: remaining.length,
       remainingAmount: Math.round((remaining.reduce((s, i) => s + i.amount, 0) + Number.EPSILON) * 100) / 100,
-      finalDate: last.date,
+      finalDate: effectiveDate(last),
     });
   }
 
   return result.sort((a, b) => new Date(a.finalDate) - new Date(b.finalDate));
 }
 
-module.exports = { createExpenseWithInstallments, getOpenInstallmentGroups };
+module.exports = { createExpenseWithInstallments, purchaseDateUpdates, getOpenInstallmentGroups };

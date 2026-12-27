@@ -45,10 +45,12 @@ function Line({ label, hint, value, color, bold, onClick }) {
   );
 }
 
+const withInstallment = (e) => (e.installmentTotal > 1 ? `${e.description} (${e.installmentNumber}/${e.installmentTotal})` : e.description);
+
 function itemRows(items) {
   return items.map((i) => ({
     key: i.id,
-    label: i.installmentTotal > 1 ? `${i.description} (${i.installmentNumber}/${i.installmentTotal})` : i.description,
+    label: withInstallment(i),
     hint: [formatDate(i.date), i.paymentMethod].filter(Boolean).join(' · '),
     value: formatCurrency(i.amount),
   }));
@@ -111,7 +113,13 @@ function SeparatePicker({ selfId, onClose, onPicked }) {
     api.expenses
       .list({ personId: selfId, from: toInputDate(from), to: toInputDate(to) })
       .then((rows) =>
-        setItems(rows.filter((e) => !e.unpaid && ['PIX', 'DEBIT_CARD'].includes(e.paymentMethod?.type)).slice(0, 40)),
+        setItems(
+          rows
+            .filter((e) => !e.unpaid && ['PIX', 'DEBIT_CARD'].includes(e.paymentMethod?.type))
+            // Parcela guarda a data da compra: ordena pelo mês em que ela cai.
+            .sort((a, b) => new Date(b.billingDate || b.date) - new Date(a.billingDate || a.date))
+            .slice(0, 40),
+        ),
       )
       .catch((e) => showToast(e.message, 'error'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -141,7 +149,7 @@ function SeparatePicker({ selfId, onClose, onPicked }) {
             <li key={e.id}>
               <button type="button" onClick={() => pick(e)} className="w-full py-2.5 flex items-center justify-between gap-3 text-left">
                 <div className="min-w-0">
-                  <p className="text-sm font-medium truncate">{e.description}</p>
+                  <p className="text-sm font-medium truncate">{withInstallment(e)}</p>
                   <p className="text-xs text-muted">
                     {formatDate(e.date)} · {e.paymentMethod?.name}
                   </p>
@@ -409,7 +417,7 @@ export default function Cash() {
             {separate.items.map((item) => (
               <li key={item.id} className="py-2 flex items-center gap-3">
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium truncate">{item.description}</p>
+                  <p className="text-sm font-medium truncate">{withInstallment(item)}</p>
                   <p className="text-xs text-muted">
                     {formatDate(item.date)} · {item.paymentMethod.name}
                   </p>

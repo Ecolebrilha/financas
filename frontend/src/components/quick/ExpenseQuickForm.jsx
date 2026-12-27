@@ -489,7 +489,7 @@ export default function ExpenseQuickForm({ onSaved }) {
           visible={5}
         />
         {tipo !== 'fixo' && selectedMethod?.type === 'CREDIT_CARD' && (
-          <p className="text-xs text-muted mt-1.5">{invoiceHint(selectedMethod, form.date, showMore ? form.billingDate : '')}</p>
+          <p className="text-xs text-muted mt-1.5">{invoiceHint(selectedMethod, form.date, showMore && form.billingDate ? `${form.billingDate}-01` : '')}</p>
         )}
       </div>
 
