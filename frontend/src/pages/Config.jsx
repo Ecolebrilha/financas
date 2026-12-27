@@ -6,6 +6,7 @@ import EntityManager from '../components/EntityManager';
 import IncomesManager from '../components/IncomesManager';
 import RecurringManager from '../components/RecurringManager';
 import RecurringIncomeManager from '../components/RecurringIncomeManager';
+import RecurringPaymentManager from '../components/RecurringPaymentManager';
 import {
   IconCard,
   IconChevronLeft,
@@ -38,6 +39,7 @@ const MENU = [
     items: [
       { to: '/config/gastos-fixos', label: 'Gastos fixos', hint: 'Assinaturas, internet, feira', icon: IconRepeat },
       { to: '/config/receitas-fixas', label: 'Receitas fixas', hint: 'Salário, Flash', icon: IconRepeat },
+      { to: '/config/abatimentos-fixos', label: 'Abatimentos fixos', hint: 'Empréstimo, aluguel: descontam do que a pessoa te deve', icon: IconRepeat },
       { to: '/config/receitas', label: 'Receitas lançadas', hint: 'Ver e corrigir o que já entrou', icon: IconIncome },
     ],
   },
@@ -54,6 +56,7 @@ const MENU = [
 const SECTION_TITLES = {
   'gastos-fixos': 'Gastos fixos',
   'receitas-fixas': 'Receitas fixas',
+  'abatimentos-fixos': 'Abatimentos fixos',
   receitas: 'Receitas lançadas',
   cartoes: 'Cartões e Pix',
   pessoas: 'Pessoas',
@@ -159,6 +162,7 @@ export default function Config() {
         {section === 'receitas' && <IncomesManager />}
         {section === 'receitas-fixas' && <RecurringIncomeManager />}
         {section === 'gastos-fixos' && <RecurringManager />}
+        {section === 'abatimentos-fixos' && <RecurringPaymentManager />}
         {section === 'pessoas' && (
           <EntityManager
             labels={{ add: 'Nova pessoa', edit: 'Editar pessoa' }}

@@ -37,6 +37,7 @@ model Person {
   recurringExpenses RecurringExpense[]
   recurringIncomes  RecurringIncome[]
   payments          Payment[]
+  recurringPayments RecurringPayment[]
   invoicePayments   InvoicePayment[]
 }
 
@@ -225,8 +226,41 @@ model Payment {
   month     String?
   createdAt DateTime @default(now())
 
+  // Preenchidos quando veio de um abatimento fixo. recurringMonth é a fatura
+  // pra qual ele foi gerado e não muda, mesmo que você troque `month` depois:
+  // é o que impede gerar o mesmo mês duas vezes. Vazio no abatimento avulso
+  // que deu origem ao fixo, quando é de uma fatura anterior à primeira.
+  recurringPaymentId String?
+  recurringPayment   RecurringPayment? @relation(fields: [recurringPaymentId], references: [id])
+  recurringMonth     String?
+
+  @@unique([recurringPaymentId, recurringMonth])
   @@index([personId])
   @@index([date])
+}
+
+// Abatimento fixo: todo mês desconta sozinho do que a pessoa te deve (ex:
+// parcela de um empréstimo que você pegou com ela, aluguel). Conta por
+// fatura ("YYYY-MM"), não por mês civil: gera um Payment em cada uma.
+model RecurringPayment {
+  id               String   @id @default(cuid())
+  description      String
+  personId         String
+  person           Person   @relation(fields: [personId], references: [id])
+  amount           Float
+  // Dia que aparece no lançamento, dentro do período da fatura (do 11 em
+  // diante cai no mês civil anterior ao da fatura).
+  dayOfMonth       Int      @default(10)
+  selfCovers       Boolean  @default(true)
+  // Primeira fatura, e a parcela que cai nela. Sem installmentTotal, repete
+  // até você pausar; com ele, para sozinho depois da última parcela.
+  startMonth       String
+  installmentStart Int      @default(1)
+  installmentTotal Int?
+  active           Boolean  @default(true)
+  createdAt        DateTime @default(now())
+
+  payments Payment[]
 }
 
 model RecurringIncome {

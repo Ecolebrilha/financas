@@ -22,7 +22,7 @@ async function computePeriodData(monthParam) {
   const { start, end } = invoicePeriodForMonthParam(monthParam);
   await materializePeriod(monthParam);
 
-  const [allExpenses, allIncomes, payments] = await Promise.all([
+  const [allExpenses, allIncomes, allPayments] = await Promise.all([
     // Não dá pra filtrar isso direto no banco por um único intervalo de
     // datas: cada cartão pode ter seu próprio dia de corte (ex: Riachuelo
     // vence dia 15), então o período de fatura de uma compra depende de
@@ -41,7 +41,7 @@ async function computePeriodData(monthParam) {
     prisma.payment.findMany({
       // Vale a fatura escolhida no abatimento; sem ela, decide pela data.
       where: { OR: [{ month: monthParam }, { month: null, date: { gte: start, lt: end } }] },
-      include: { person: true },
+      include: { person: true, recurringPayment: { select: { amount: true } } },
       orderBy: { date: 'desc' },
     }),
   ]);
@@ -52,6 +52,8 @@ async function computePeriodData(monthParam) {
   const skippedExpenses = periodRows.filter((e) => e.amount === 0 && e.recurringTemplateId);
   const incomes = allIncomes.filter((i) => i.amount !== 0);
   const skippedIncomes = allIncomes.filter((i) => i.amount === 0 && i.recurringIncomeId);
+  const payments = allPayments.filter((p) => p.amount !== 0);
+  const skippedPayments = allPayments.filter((p) => p.amount === 0 && p.recurringPaymentId);
 
   const householdExpenses = round2(sum(expenses, 'amount'));
   // Saldo é sempre da sua parte: sua receita menos só os SEUS gastos — o
@@ -165,6 +167,7 @@ async function computePeriodData(monthParam) {
     expenses,
     skippedExpenses,
     skippedIncomes,
+    skippedPayments,
     incomes,
     incomesForBalance,
     linkedCardDetails,

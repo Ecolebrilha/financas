@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
 import { useAppData } from '../../context/AppDataContext';
 import { useToast } from '../../context/ToastContext';
@@ -68,6 +69,12 @@ export default function PaymentQuickForm() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted">Alguém te mandou dinheiro? Registre aqui e o valor é abatido do que a pessoa te deve.</p>
+      <p className="text-sm text-muted -mt-2">
+        É igual todo mês?{' '}
+        <Link to="/config/abatimentos-fixos" className="font-medium text-accent">
+          Cadastre um abatimento fixo
+        </Link>
+      </p>
       <PersonPicker label="Quem te pagou" people={others} value={personId} onChange={setPersonId} />
       {person && (
         <>

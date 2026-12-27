@@ -1,5 +1,6 @@
 const express = require('express');
 const prisma = require('../db');
+const { isDue } = require('../utils/recurringPayment');
 
 const router = express.Router();
 
@@ -69,6 +70,14 @@ router.put('/:id', async (req, res) => {
 
 router.delete('/:id', async (req, res) => {
   try {
+    const payment = await prisma.payment.findUnique({ where: { id: req.params.id }, include: { recurringPayment: true } });
+    // Abatimento fixo ainda valendo: se apagar, é gerado de novo na próxima
+    // consulta. A linha zerada é a marca de "pulado nesta fatura".
+    const template = payment?.recurringPayment;
+    if (template?.active && payment.recurringMonth && isDue(template, payment.recurringMonth)) {
+      await prisma.payment.update({ where: { id: payment.id }, data: { amount: 0 } });
+      return res.status(204).end();
+    }
     await prisma.payment.delete({ where: { id: req.params.id } });
     res.status(204).end();
   } catch (e) {
