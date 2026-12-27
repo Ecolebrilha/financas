@@ -76,6 +76,7 @@ export default function ExpenseEditForm({ expense, onSave, onCancel, onDelete, s
         people={withCurrent(people, expense.personId)}
         value={form.personId}
         onChange={(id) => setForm((f) => ({ ...f, personId: id }))}
+        allowNew
       />
       <div>
         <SelectField label="Pago com" value={form.paymentMethodId} onChange={set('paymentMethodId')} required>

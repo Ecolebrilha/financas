@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client';
+import { categoricalColor } from '../lib/colors';
+import { normalizeText } from '../lib/format';
 
 const AppDataContext = createContext(null);
 
@@ -7,6 +9,10 @@ const AppDataContext = createContext(null);
 // abre já pronto pra lançar, mesmo com o servidor ainda acordando, e
 // atualiza por trás quando a resposta chega.
 const CACHE_KEY = 'financas_app_data_v1';
+
+// Quantas pessoas (as primeiras do cadastro: você e a casa) ficam sempre à
+// mostra ao lançar. As demais ficam atrás de "Outra pessoa".
+const MAIN_PEOPLE = 4;
 
 function readCache() {
   try {
@@ -62,19 +68,43 @@ export function AppDataProvider({ children }) {
     return () => window.removeEventListener('financas:unauthorized', forget);
   }, [reload]);
 
+  // Cadastra alguém pelo nome, sem sair da tela. Se a pessoa já existe, usa
+  // ela (reativando se for o caso) em vez de criar uma repetida.
+  const addPerson = useCallback(
+    async (rawName) => {
+      const name = rawName.trim().replace(/\s+/g, ' ');
+      const same = people.filter((p) => normalizeText(p.name).trim() === normalizeText(name));
+      const existing = same.find((p) => p.active) || same[0];
+      if (existing?.active) return existing;
+      const person = existing
+        ? await api.people.update(existing.id, { active: true })
+        : await api.people.create({ name, color: categoricalColor(people.length) });
+      const next = existing ? people.map((p) => (p.id === person.id ? person : p)) : [...people, person];
+      setPeople(next);
+      writeCache({ people: next, categories, paymentMethods });
+      return person;
+    },
+    [people, categories, paymentMethods],
+  );
+
   const value = useMemo(
     () => ({
       people,
       categories,
       paymentMethods,
       activePeople: people.filter((p) => p.active),
+      mainPeopleIds: people
+        .filter((p) => p.active)
+        .slice(0, MAIN_PEOPLE)
+        .map((p) => p.id),
+      addPerson,
       activeCategories: categories.filter((c) => c.active),
       activePaymentMethods: paymentMethods.filter((pm) => pm.active),
       loading,
       error,
       reload,
     }),
-    [people, categories, paymentMethods, loading, error, reload],
+    [people, categories, paymentMethods, addPerson, loading, error, reload],
   );
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;
