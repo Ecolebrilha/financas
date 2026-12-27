@@ -391,7 +391,7 @@ export default function CardDueList({ cardInvoices, onSettled }) {
   return (
     <div>
       {people.length > 1 && (
-        <div className="flex gap-1.5 overflow-x-auto pb-2 mb-2 -mx-1 px-1">
+        <div className="flex flex-wrap gap-1.5 mb-3">
           {[{ id: ALL_ID, name: 'Todos' }, ...people].map((p) => (
             <button
               key={p.id}
