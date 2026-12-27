@@ -11,6 +11,7 @@ import AttentionCard from '../components/AttentionCard';
 import MonthOverview from '../components/MonthOverview';
 import CardWithdrawalAdvice from '../components/CardWithdrawalAdvice';
 import PersonBreakdown from '../components/PersonBreakdown';
+import TopExpenses from '../components/TopExpenses';
 import BarListChart from '../components/BarListChart';
 import CardDueList from '../components/CardDueList';
 import InstallmentsList from '../components/InstallmentsList';
@@ -194,7 +195,6 @@ export default function Dashboard() {
               balance={summary.totals.balance}
               isFuture={summary.totals.isFuture}
               paidExcluded={summary.totals.paidExcluded}
-              cashAdjustment={summary.totals.cashAdjustment}
               cashAdjustmentDetail={summary.totals.cashAdjustmentDetail}
               abatements={summary.totals.abatements}
               paymentsList={summary.payments}
@@ -214,22 +214,30 @@ export default function Dashboard() {
       )}
 
       {summary && tab === 'pessoas' && (
-        <Card
-          title="Quanto cada um deve"
-          action={
-            <Link to={`/extrato?mes=${month}`} className="text-sm font-medium text-accent">
-              Enviar extrato
-            </Link>
-          }
-        >
-          <PersonBreakdown
-            data={summary.byPerson}
-            expenses={summary.expenses}
-            payments={summary.payments}
-            month={month}
-            onChanged={load}
-          />
-        </Card>
+        <>
+          <Card
+            title="Quanto cada um deve"
+            action={
+              <Link to={`/extrato?mes=${month}`} className="text-sm font-medium text-accent">
+                Enviar extrato
+              </Link>
+            }
+          >
+            <PersonBreakdown
+              data={summary.byPerson}
+              expenses={summary.expenses}
+              payments={summary.payments}
+              skippedPayments={summary.skippedPayments}
+              month={month}
+              onChanged={load}
+            />
+          </Card>
+
+          <Card title="O que mais pesou">
+            <p className="text-xs text-muted -mt-2 mb-2">Os gastos de cada pessoa nesta fatura, por valor. Toque num gasto pra editar.</p>
+            <TopExpenses expenses={summary.expenses} onSelect={setEditingExpense} />
+          </Card>
+        </>
       )}
 
       {summary && tab === 'cartoes' && (

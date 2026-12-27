@@ -9,7 +9,8 @@ import { invoiceMonth } from '../lib/invoice';
 import Modal from './Modal';
 import ExpenseEditForm from './ExpenseEditForm';
 import PaymentForm from './PaymentForm';
-import { IconEdit, IconCheck, IconPlus, IconTrash } from './icons';
+import { RecurringPaymentForm } from './RecurringPaymentManager';
+import { IconEdit, IconCheck, IconPlus, IconRepeat, IconTrash } from './icons';
 
 function SettleToggle({ expense, onChanged }) {
   const showToast = useToast();
@@ -67,7 +68,7 @@ function SettleToggle({ expense, onChanged }) {
 // de gastos daquela pessoa, cada um editável e com caixinha de quitar
 // (só afeta a fatura do cartão, não esse total), além dos abatimentos já
 // registrados.
-export default function PersonBreakdown({ data, expenses, payments, month, onChanged }) {
+export default function PersonBreakdown({ data: spenders, expenses, payments, skippedPayments, month, onChanged }) {
   const showToast = useToast();
   const confirm = useConfirm();
   const deleteExpense = useDeleteExpense();
@@ -77,8 +78,16 @@ export default function PersonBreakdown({ data, expenses, payments, month, onCha
   const [addingPayment, setAddingPayment] = useState(false);
   const [editingPayment, setEditingPayment] = useState(null);
   const [savingPayment, setSavingPayment] = useState(false);
+  const [repeating, setRepeating] = useState(null);
 
-  if (!data || data.length === 0) {
+  // Quem só tem abatimento (ex: fixo, num mês em que ainda não gastou) também
+  // aparece, senão o crédito dela ficaria escondido.
+  const data = [...(spenders || [])];
+  for (const p of [...(payments || []), ...(skippedPayments || [])]) {
+    if (!data.some((d) => d.id === p.personId)) data.push({ ...p.person, total: 0 });
+  }
+
+  if (data.length === 0) {
     return <p className="text-sm text-muted py-2">Sem lançamentos neste mês.</p>;
   }
 
@@ -90,6 +99,7 @@ export default function PersonBreakdown({ data, expenses, payments, month, onCha
   const expandedPerson = data.find((d) => d.id === expandedId);
   const expandedExpenses = expandedId ? (expenses || []).filter((e) => e.personId === expandedId) : [];
   const expandedPayments = expandedId ? (payments || []).filter((p) => p.personId === expandedId) : [];
+  const expandedSkipped = expandedId ? (skippedPayments || []).filter((p) => p.personId === expandedId) : [];
 
   async function handleSave(payload) {
     setSaving(true);
@@ -133,12 +143,31 @@ export default function PersonBreakdown({ data, expenses, payments, month, onCha
     }
   }
 
-  async function handleDeletePayment(id) {
-    const ok = await confirm({ title: 'Apagar este abatimento?', options: [{ value: true, label: 'Apagar', danger: true }] });
+  async function handleRepeat(payload) {
+    setSavingPayment(true);
+    try {
+      await api.recurringPayments.create(payload);
+      showToast('Pronto: agora desconta sozinho todo mês.');
+      setRepeating(null);
+      onChanged?.();
+    } catch (e) {
+      showToast(e.message, 'error');
+    } finally {
+      setSavingPayment(false);
+    }
+  }
+
+  async function handleDeletePayment(payment) {
+    const isFixed = !!payment.recurringMonth;
+    const ok = await confirm({
+      title: isFixed ? 'Pular este abatimento fixo nesta fatura?' : 'Apagar este abatimento?',
+      message: isFixed ? 'Nas próximas ele continua normal. Pra parar de vez, use Mais → Abatimentos fixos → Pausar.' : undefined,
+      options: [{ value: true, label: isFixed ? 'Pular só esta fatura' : 'Apagar', danger: true }],
+    });
     if (!ok) return;
     try {
-      await api.payments.remove(id);
-      showToast('Abatimento removido.');
+      await api.payments.remove(payment.id);
+      showToast(isFixed ? 'Pulado nesta fatura.' : 'Abatimento removido.');
       onChanged?.();
     } catch (e) {
       showToast(e.message, 'error');
@@ -228,13 +257,19 @@ export default function PersonBreakdown({ data, expenses, payments, month, onCha
               {expandedPayments.map((p) => (
                 <li key={p.id} className="flex items-center gap-3 py-1.5 pl-3 border-l-2" style={{ borderColor: STATUS.good }}>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium truncate" style={{ color: STATUS.good }}>
+                    <p className="text-sm font-medium break-words" style={{ color: STATUS.good }}>
                       Abatimento{p.notes ? ` — ${p.notes}` : ''}
                     </p>
                     <p className="text-xs text-muted">
                       {formatDate(p.date)}
+                      {p.recurringPaymentId ? ' · fixo' : ''}
                       {p.selfCovers === false ? ' · não entra nas suas dívidas' : ''}
                     </p>
+                    {!p.recurringPaymentId && !p.person?.isSelf && (
+                      <button type="button" onClick={() => setRepeating(p)} className="mt-0.5 flex items-center gap-1 text-xs font-medium text-accent">
+                        <IconRepeat width={12} height={12} /> Repetir todo mês
+                      </button>
+                    )}
                   </div>
                   <span className="text-sm font-semibold tabular-nums shrink-0" style={{ color: STATUS.good }}>
                     -{formatCurrency(p.amount)}
@@ -249,7 +284,7 @@ export default function PersonBreakdown({ data, expenses, payments, month, onCha
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleDeletePayment(p.id)}
+                    onClick={() => handleDeletePayment(p)}
                     className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-criticaldk shrink-0"
                     aria-label="Remover abatimento"
                   >
@@ -259,6 +294,20 @@ export default function PersonBreakdown({ data, expenses, payments, month, onCha
               ))}
             </ul>
           )}
+
+          {expandedSkipped.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setEditingPayment({ ...p, amount: p.recurringPayment?.amount || '' })}
+              className="w-full flex items-center gap-3 py-1.5 pl-3 mb-2 border-l-2 border-black/10 dark:border-white/15 text-left text-muted"
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm truncate">Abatimento{p.notes ? ` — ${p.notes}` : ''}</span>
+                <span className="block text-xs">Pulado nesta fatura. Toque pra trazer de volta.</span>
+              </span>
+            </button>
+          ))}
 
           {addingPayment ? (
             <div className="rounded-xl bg-black/5 dark:bg-white/10 p-3 mb-2">
@@ -331,6 +380,12 @@ export default function PersonBreakdown({ data, expenses, payments, month, onCha
       {editing && (
         <Modal title="Editar gasto" onClose={() => setEditing(null)}>
           <ExpenseEditForm expense={editing} onSave={handleSave} onCancel={() => setEditing(null)} saving={saving} />
+        </Modal>
+      )}
+
+      {repeating && (
+        <Modal title="Repetir todo mês" onClose={() => setRepeating(null)}>
+          <RecurringPaymentForm payment={repeating} onSubmit={handleRepeat} onCancel={() => setRepeating(null)} saving={savingPayment} />
         </Modal>
       )}
 
