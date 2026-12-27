@@ -2,9 +2,9 @@ import { useState } from 'react';
 import { api } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { useDeleteExpense } from '../hooks/useDeleteExpense';
-import { formatCurrency, formatDate, formatDateShort, lateText, toInputDate } from '../lib/format';
-import { STATUS } from '../lib/colors';
-import { IconCheck, IconChevronRight, IconEdit, IconTrash } from './icons';
+import { formatCurrency, formatDateShort, formatMonthShort, lateText, toInputDate } from '../lib/format';
+import { categoricalColor, STATUS } from '../lib/colors';
+import { IconCheck, IconChevronRight } from './icons';
 import Modal from './Modal';
 import ExpenseEditForm from './ExpenseEditForm';
 
@@ -23,54 +23,42 @@ function daysUntil(dateStr) {
 }
 
 const ALL_ID = '__all__';
+const SOON_DAYS = 7;
 
-const daysText = (n) => `${n} ${n === 1 ? 'dia' : 'dias'}`;
-
-// "em 5 dias", "hoje", "há 2 dias" — e a cor de quão perto está.
+// "em 5 dias", "hoje", "venceu há 2 dias" e a cor da urgência.
 function dueStatus(date) {
   const days = daysUntil(date);
-  if (days < 0) return { text: `há ${daysText(-days)}`, color: STATUS.critical };
+  if (days < 0) return { text: days === -1 ? 'venceu ontem' : `venceu há ${-days} dias`, color: STATUS.critical };
   if (days === 0) return { text: 'hoje', color: STATUS.critical };
-  return { text: `em ${daysText(days)}`, color: days <= 3 ? STATUS.critical : days <= 7 ? STATUS.warning : STATUS.good };
-}
-
-const byPersonOrder = (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name);
-
-// Ordem do cadastro, e não de quem deve mais: assim a lista não troca de lugar
-// a cada compra marcada como quitada.
-function bucketsFor(byPerson, personId) {
-  return byPerson.filter((b) => personId === ALL_ID || b.person.id === personId).sort((a, b) => byPersonOrder(a.person, b.person));
-}
-
-// O que cada cartão tem pra quem está escolhido: a fatura inteira em "Todos",
-// ou só a parte da pessoa. Devolve null se não há compra dela nesse cartão.
-function invoiceView(c, personId) {
-  const isAll = personId === ALL_ID;
-  const people = bucketsFor(c.byPerson, personId);
-  if (people.length === 0) return null;
-  const items = people.flatMap((b) => b.items);
-  const open = items.filter((i) => !i.settledAt);
-  // Cartão em que cada compra vence num dia (ex: Renner): o vencimento da
-  // fatura é o da compra mais próxima, que pode ser de outra pessoa.
-  const dueDate =
-    !isAll && c.paymentMethod.dueDateFollowsPurchase
-      ? (open.length ? open : items).map((i) => i.billingDate || i.date).sort()[0]
-      : c.nextDueDate;
   return {
-    card: c.paymentMethod,
-    bill: c.bill,
-    people,
-    dueDate,
-    spent: isAll ? c.openInvoiceTotal : people[0].spent,
-    pending: isAll ? c.totalPending : people[0].pending,
+    text: days === 1 ? 'amanhã' : `em ${days} dias`,
+    color: days <= 3 ? STATUS.critical : days <= SOON_DAYS ? STATUS.warning : undefined,
   };
 }
 
-// Compras de faturas anteriores que ficaram sem quitar.
-function priorView(c, personId) {
-  const people = bucketsFor(c.priorByPerson || [], personId);
-  const pending = personId === ALL_ID ? c.priorPendingTotal : people[0]?.pending || 0;
-  return pending > 0 ? { card: c.paymentMethod, people, pending } : null;
+// "Cartão Nubank" -> "Nubank": neste quadro quase tudo é cartão.
+const shortName = (name) => name.replace(/^Cartão (?=[A-ZÀ-Ý])/, '');
+
+const byPersonOrder = (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name);
+
+// O que um cartão tem num vencimento pra quem está escolhido: tudo, em
+// "Todos", ou só a parte da pessoa. Devolve null se não há compra dela. As
+// pessoas ficam na ordem do cadastro, e não de quem deve mais: assim a lista
+// não troca de lugar a cada compra marcada como quitada.
+function dueView(card, due, personId) {
+  const people = due.byPerson
+    .filter((b) => personId === ALL_ID || b.person.id === personId)
+    .sort((a, b) => byPersonOrder(a.person, b.person));
+  if (people.length === 0) return null;
+  return {
+    key: `${card.id}:${toInputDate(due.dueDate)}`,
+    card,
+    bill: due.bill,
+    dueDate: due.dueDate,
+    people,
+    spent: sumOf(people, 'spent'),
+    pending: sumOf(people, 'pending'),
+  };
 }
 
 const isBillPaid = (v) => !!v.bill?.paidAt && v.bill.remaining <= 0;
@@ -92,22 +80,58 @@ function doneNotes(v) {
   ].filter(Boolean);
 }
 
+function benefitNote({ card, spent }) {
+  const limit = card.creditLimit;
+  if (card.type !== 'VOUCHER' || limit == null) return null;
+  const left = round2(limit - spent);
+  if (left < 0) return { text: `excedeu em ${formatCurrency(-left)}`, color: STATUS.critical };
+  return { text: `sobram ${formatCurrency(left)} de ${formatCurrency(limit)}`, color: left <= limit * 0.15 ? STATUS.warning : STATUS.good };
+}
+
 // Faturas que vencem no mesmo dia ficam juntas, da maior pra menor.
 function groupByDueDate(views) {
   const groups = new Map();
   for (const v of views) {
-    const key = toInputDate(v.dueDate);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(v);
+    const date = toInputDate(v.dueDate);
+    if (!groups.has(date)) groups.set(date, []);
+    groups.get(date).push(v);
   }
   return [...groups.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([date, rows]) => ({ date, rows: rows.sort((a, b) => b.spent - a.spent), total: sumOf(rows, 'pending') }));
 }
 
+// Bolinha da pessoa: o ícone do cadastro ou a inicial, na cor dela.
+function PersonDot({ person }) {
+  const color = person.color || categoricalColor(person.sortOrder);
+  return (
+    <span
+      title={person.name}
+      className="inline-flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-bold leading-none text-white ring-2 ring-surface dark:ring-surfacedk shrink-0"
+      style={{ backgroundColor: color }}
+    >
+      {person.icon || person.name.charAt(0).toUpperCase()}
+    </span>
+  );
+}
+
+const MAX_DOTS = 4;
+
+function PeopleDots({ people }) {
+  const shown = people.length > MAX_DOTS ? people.slice(0, MAX_DOTS - 1) : people;
+  return (
+    <span className="flex items-center -space-x-1 shrink-0" role="img" aria-label={people.map((b) => b.person.name).join(', ')}>
+      {shown.map((b) => (
+        <PersonDot key={b.person.id} person={b.person} />
+      ))}
+      {people.length > shown.length && <span className="pl-2 text-[11px] text-muted">+{people.length - shown.length}</span>}
+    </span>
+  );
+}
+
+// Uma compra: a caixinha quita; tocar no resto abre pra editar ou apagar.
 function ItemRow({ item, onSettled, onEdit, showSettle }) {
   const showToast = useToast();
-  const deleteExpense = useDeleteExpense();
   const [busy, setBusy] = useState(false);
   const settled = !!item.settledAt;
   const isRefund = item.amount < 0;
@@ -125,172 +149,177 @@ function ItemRow({ item, onSettled, onEdit, showSettle }) {
     }
   }
 
-  async function handleDelete() {
-    if (await deleteExpense(item)) onSettled();
-  }
-
   return (
-    <li className="flex items-center gap-3 py-2 pl-3 border-l-2 border-black/10 dark:border-white/10">
-      {isRefund ? (
-        <span
-          className="shrink-0 w-5 h-5 rounded-md flex items-center justify-center text-[10px] font-bold"
-          style={{ color: STATUS.good }}
-          title="Estorno: já desconta da fatura, não precisa quitar"
-        >
-          −
-        </span>
-      ) : showSettle ? (
+    <li className="flex items-center">
+      {/* Estorno já desconta da fatura: não tem o que quitar. */}
+      {showSettle && !isRefund && (
         <button
           type="button"
           onClick={toggle}
           disabled={busy}
-          className="shrink-0 w-5 h-5 rounded-md border flex items-center justify-center disabled:opacity-50"
-          style={{
-            borderColor: settled ? STATUS.good : 'rgba(137,135,129,0.5)',
-            backgroundColor: settled ? STATUS.good : 'transparent',
-          }}
+          className="shrink-0 p-2 -ml-2 disabled:opacity-50"
           aria-label={settled ? 'Marcar como pendente' : 'Marcar como quitado'}
         >
-          {settled && <IconCheck width={12} height={12} color="white" />}
+          <span
+            className="w-5 h-5 rounded-md border flex items-center justify-center"
+            style={{
+              borderColor: settled ? STATUS.good : 'rgba(137,135,129,0.5)',
+              backgroundColor: settled ? STATUS.good : 'transparent',
+            }}
+          >
+            {settled && <IconCheck width={12} height={12} color="white" />}
+          </span>
         </button>
-      ) : (
-        <span className="shrink-0 w-5 h-5" />
       )}
-      <div className="min-w-0 flex-1">
-        <p className={`text-sm flex items-baseline gap-1.5 min-w-0 ${settled ? 'line-through text-muted' : ''}`}>
-          <span className="truncate min-w-0">{item.description}</span>
-          {item.installmentTotal && (
-            <span className="text-xs text-muted shrink-0">
-              ({item.installmentNumber}/{item.installmentTotal})
-            </span>
-          )}
-          {isRefund && <span className="text-[11px] font-medium shrink-0" style={{ color: STATUS.good }}>estorno</span>}
-        </p>
-        <p className="text-xs text-muted">{formatDate(item.date)}</p>
-      </div>
-      <span
-        className={`text-sm font-medium tabular-nums shrink-0 ${settled ? 'text-muted line-through' : ''}`}
-        style={isRefund ? { color: STATUS.good } : undefined}
-      >
-        {formatCurrency(item.amount)}
-      </span>
-      <button
-        type="button"
-        onClick={() => onEdit(item)}
-        className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-ink2 dark:text-ink2dk shrink-0"
-        aria-label="Editar"
-      >
-        <IconEdit width={15} height={15} />
-      </button>
-      <button
-        type="button"
-        onClick={handleDelete}
-        className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-criticaldk shrink-0"
-        aria-label="Excluir"
-      >
-        <IconTrash width={15} height={15} />
+      {showSettle && isRefund && <span className="w-7 shrink-0" />}
+      <button type="button" onClick={() => onEdit(item)} className="flex-1 min-w-0 py-1.5 flex items-center gap-3 text-left active:opacity-60">
+        <span className="flex-1 min-w-0">
+          <span className={`block truncate text-sm ${settled ? 'line-through text-muted' : ''}`}>{item.description}</span>
+          <span className="block text-xs text-muted">
+            {formatDateShort(item.date)}
+            {item.installmentTotal > 1 && ` · parcela ${item.installmentNumber} de ${item.installmentTotal}`}
+            {isRefund && ' · estorno'}
+          </span>
+        </span>
+        <span
+          className={`text-sm tabular-nums shrink-0 ${settled ? 'text-muted line-through' : ''}`}
+          style={isRefund ? { color: STATUS.good } : undefined}
+        >
+          {formatCurrency(item.amount)}
+        </span>
       </button>
     </li>
   );
 }
 
-// Um cartão: nome e valor numa linha, e as compras (por pessoa) ao tocar.
-// `wide` desfaz o recuo da coluna de datas, pra lista de compras não espremer.
-function CardRow({ view, amount, strongAmount = true, notes = [], amountNote, showPeople, showSettle = true, wide, open, onToggle, onSettled, onEdit }) {
-  const { card, people } = view;
-  const canOpen = people.length > 0;
+// As compras de um cartão, separadas por pessoa quando há mais de uma.
+function Purchases({ people, showNames, showSettle, onSettled, onEdit }) {
   return (
-    <div>
-      <button type="button" aria-expanded={canOpen ? open : undefined} onClick={canOpen ? onToggle : undefined} className="w-full py-2 text-left">
-        <span className="flex items-baseline justify-between gap-3 text-sm">
-          <span className="font-medium truncate min-w-0">{card.name}</span>
-          <span className="shrink-0 flex items-center gap-1">
-            <span className={`tabular-nums ${strongAmount ? 'font-semibold' : 'text-ink2 dark:text-ink2dk'}`}>{formatCurrency(amount)}</span>
-            <IconChevronRight
-              width={14}
-              height={14}
-              className={`text-muted transition-transform ${open ? 'rotate-90' : ''} ${canOpen ? '' : 'invisible'}`}
-            />
-          </span>
-        </span>
-        {(showPeople || amountNote) && (
-          <span className="flex justify-between gap-3 text-xs text-muted">
-            <span className="truncate min-w-0">{showPeople && people.map((b) => b.person.name).join(', ')}</span>
-            {amountNote && <span className="shrink-0 tabular-nums pr-[18px]">{amountNote}</span>}
-          </span>
-        )}
-        {notes.map((n) => (
-          <span key={n.text} className="block text-xs font-medium" style={{ color: n.color }}>
-            {n.text}
-          </span>
-        ))}
-      </button>
-
-      {open && canOpen && (
-        <div className={`pb-2 space-y-2 ${wide ? '-ml-[4.5rem]' : ''}`}>
-          {people.map((b) => (
-            <div key={b.person.id}>
-              <p className="text-xs text-muted">
-                <span className="font-semibold text-ink2 dark:text-ink2dk">{b.person.name}</span>
-                {' · '}
+    <div className="mt-1 mb-2 pt-2 border-t border-black/5 dark:border-white/10 space-y-3">
+      {people.map((b) => (
+        <div key={b.person.id}>
+          {showNames && (
+            <p className="flex items-center gap-2 text-xs">
+              <PersonDot person={b.person} />
+              <span className="flex-1 min-w-0 truncate font-semibold">{b.person.name}</span>
+              <span className="text-muted tabular-nums shrink-0">
                 {!showSettle
                   ? formatCurrency(b.spent)
                   : b.pending <= 0
-                    ? `tudo quitado (${formatCurrency(b.spent)})`
+                    ? '✓ tudo quitado'
                     : b.pending < b.spent
                       ? `falta ${formatCurrency(b.pending)} de ${formatCurrency(b.spent)}`
                       : `falta ${formatCurrency(b.pending)}`}
-              </p>
-              <ul>
-                {b.items.map((item) => (
-                  <ItemRow key={item.id} item={item} onSettled={onSettled} onEdit={onEdit} showSettle={showSettle} />
-                ))}
-              </ul>
-            </div>
-          ))}
+              </span>
+            </p>
+          )}
+          <ul>
+            {b.items.map((item) => (
+              <ItemRow key={item.id} item={item} onSettled={onSettled} onEdit={onEdit} showSettle={showSettle} />
+            ))}
+          </ul>
         </div>
+      ))}
+    </div>
+  );
+}
+
+// Um cartão numa linha; tocar mostra as compras. `tile` é o dia, quando a
+// linha está sozinha na data; aí as pessoas vão embaixo do valor, pra sobrar
+// espaço pro nome.
+function CardRow({ view, amount, muted, tile, subtitle, notes = [], showPeople, showSettle = true, open, onToggle, onSettled, onEdit }) {
+  return (
+    <div>
+      <button type="button" aria-expanded={open} onClick={onToggle} className={`w-full flex items-center gap-3 text-left ${tile ? 'py-2.5' : 'py-2'}`}>
+        {tile}
+        <span className="flex-1 min-w-0">
+          <span className={`line-clamp-2 text-sm font-medium ${muted ? 'text-ink2 dark:text-ink2dk' : ''}`}>{shortName(view.card.name)}</span>
+          {subtitle}
+          {notes.map((n) => (
+            <span key={n.text} className="block text-xs" style={{ color: n.color }}>
+              {n.text}
+            </span>
+          ))}
+        </span>
+        {showPeople && !tile && <PeopleDots people={view.people} />}
+        <span className="shrink-0 text-right tabular-nums">
+          <span className={`block text-sm ${muted ? 'text-ink2 dark:text-ink2dk' : 'font-semibold'}`}>{formatCurrency(amount)}</span>
+          {amount < view.spent && <span className="block text-xs text-muted">de {formatCurrency(view.spent)}</span>}
+          {showPeople && tile && (
+            <span className="mt-1 flex justify-end">
+              <PeopleDots people={view.people} />
+            </span>
+          )}
+        </span>
+        <IconChevronRight width={14} height={14} className={`shrink-0 -ml-1 text-muted transition-transform ${open ? 'rotate-90' : ''}`} />
+      </button>
+      {open && (
+        <Purchases people={view.people} showNames={showPeople} showSettle={showSettle} onSettled={onSettled} onEdit={onEdit} />
       )}
     </div>
   );
 }
 
-// Uma data da agenda: o dia à esquerda e, à direita, o que vence nele.
-function DueGroup({ title, status, children }) {
+function DateTile({ date }) {
   return (
-    <li className="flex py-1">
-      <div className="w-[4.5rem] shrink-0 py-2">
-        <p className="text-sm font-semibold tabular-nums">{title}</p>
-        <p className="text-xs font-medium" style={{ color: status.color }}>
-          {status.text}
-        </p>
+    <span className="w-11 h-11 shrink-0 rounded-xl bg-black/5 dark:bg-white/[0.07] flex flex-col items-center justify-center leading-none">
+      <span className="text-base font-bold tabular-nums">{date.slice(8, 10)}</span>
+      <span className="mt-0.5 text-[10px] font-medium uppercase text-muted">{formatMonthShort(date.slice(0, 7))}</span>
+    </span>
+  );
+}
+
+const BLOCK = 'rounded-xl bg-black/[0.03] dark:bg-white/[0.04] px-3';
+
+// Tudo que vence num dia. Com um cartão só, o dia fica na própria linha.
+function DueBlock({ group, row }) {
+  const status = dueStatus(group.date);
+  const statusLine = (
+    <span className={`block text-xs ${status.color ? 'font-medium' : 'text-muted'}`} style={{ color: status.color }}>
+      {status.text}
+    </span>
+  );
+  const tile = <DateTile date={group.date} />;
+  if (group.rows.length === 1) return <li className={BLOCK}>{row(group.rows[0], { tile, subtitle: statusLine })}</li>;
+  return (
+    <li className={BLOCK}>
+      <div className="flex items-center gap-3 py-2.5">
+        {tile}
+        <span className="flex-1 min-w-0">
+          <span className="block text-sm font-medium">{group.rows.length} faturas</span>
+          {statusLine}
+        </span>
+        <span className="text-sm font-semibold tabular-nums pr-[22px]">{formatCurrency(group.total)}</span>
       </div>
-      <div className="flex-1 min-w-0">{children}</div>
+      <div className="pb-1 border-t border-black/5 dark:border-white/10 divide-y divide-black/5 dark:divide-white/5">
+        {group.rows.map((v) => row(v, {}))}
+      </div>
     </li>
   );
 }
 
 function Section({ title, total, children }) {
   return (
-    <div className="mt-3 pt-3 border-t border-black/5 dark:border-white/10">
-      <p className="flex justify-between gap-3 text-xs font-semibold text-muted">
+    <div className="mt-4">
+      <p className="flex justify-between gap-3 mb-1.5 px-3 text-xs font-semibold text-muted">
         <span>{title}</span>
-        <span className="tabular-nums pr-[18px]">{formatCurrency(total)}</span>
+        <span className="tabular-nums pr-[22px]">{formatCurrency(total)}</span>
       </p>
-      {children}
+      <div className={`${BLOCK} divide-y divide-black/5 dark:divide-white/5`}>{children}</div>
     </div>
   );
 }
 
-function benefitNote(view) {
-  const limit = view.card.creditLimit;
-  if (view.card.type !== 'VOUCHER' || limit == null) return null;
-  const left = round2(limit - view.spent);
-  if (left < 0) return { text: `excedeu em ${formatCurrency(-left)}`, color: STATUS.critical };
-  return { text: `sobram ${formatCurrency(left)} de ${formatCurrency(limit)}`, color: left <= limit * 0.15 ? STATUS.warning : STATUS.good };
+// Vencimentos do mês e os de antes que ficaram sem quitar. Enquanto o servidor
+// não manda `dues`/`priorDues` (versão anterior), vale a fatura inteira.
+function duesOf(c) {
+  const current = c.dues || [{ dueDate: c.nextDueDate, byPerson: c.byPerson, bill: c.bill }];
+  return { current, prior: c.priorDues || [] };
 }
 
 export default function CardDueList({ cardInvoices, onSettled }) {
   const showToast = useToast();
+  const deleteExpense = useDeleteExpense();
   const [expanded, setExpanded] = useState(null);
   const [selectedId, setSelectedId] = useState(ALL_ID);
   const [editing, setEditing] = useState(null);
@@ -314,92 +343,91 @@ export default function CardDueList({ cardInvoices, onSettled }) {
     }
   }
 
+  async function handleDelete() {
+    if (!(await deleteExpense(editing))) return;
+    setEditing(null);
+    onSettled();
+  }
+
   // Só quem tem alguma compra aqui; quem estava escolhido pode não ter
   // nenhuma no mês pra onde você navegou.
-  const people = [
-    ...new Map(cardInvoices.flatMap((c) => [...c.byPerson, ...(c.priorByPerson || [])]).map((b) => [b.person.id, b.person])).values(),
-  ].sort(byPersonOrder);
+  const allBuckets = cardInvoices.flatMap((c) => [...c.byPerson, ...duesOf(c).prior.flatMap((d) => d.byPerson)]);
+  const people = [...new Map(allBuckets.map((b) => [b.person.id, b.person])).values()].sort(byPersonOrder);
   const personId = people.some((p) => p.id === selectedId) ? selectedId : ALL_ID;
   const isAll = personId === ALL_ID;
 
   // Só cartão de crédito tem fatura a pagar. Pix e Flash já saíram na hora:
   // interessa quanto foi gasto (e, no Flash, quanto sobra).
   const isCredit = (c) => c.paymentMethod.type === 'CREDIT_CARD';
-  const viewsOf = (cards) => cards.map((c) => invoiceView(c, personId)).filter(Boolean);
-  const invoices = viewsOf(cardInvoices.filter(isCredit));
-  const instant = viewsOf(cardInvoices.filter((c) => !isCredit(c)));
-  const late = cardInvoices.map((c) => priorView(c, personId)).filter(Boolean);
+  const viewsOf = (cards, which) =>
+    cards.flatMap((c) => duesOf(c)[which].map((d) => dueView(c.paymentMethod, d, personId))).filter(Boolean);
+  const credit = cardInvoices.filter(isCredit);
+  const invoices = viewsOf(credit, 'current');
+  const prior = viewsOf(credit, 'prior').filter((v) => v.pending > 0);
+  const instant = viewsOf(cardInvoices.filter((c) => !isCredit(c)), 'current');
   const isDone = (v) => v.pending <= 0 || isBillPaid(v);
-  const due = invoices.filter((v) => !isDone(v));
+  const due = [...prior, ...invoices.filter((v) => !isDone(v))];
   const done = invoices.filter(isDone).sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
   const empty = isAll ? cardInvoices.filter((c) => c.itemCount === 0) : [];
-  const lateTotal = sumOf(late, 'pending');
+  const lateTotal = sumOf(due.filter((v) => daysUntil(v.dueDate) < 0), 'pending');
+  const soonTotal = sumOf(due.filter((v) => daysUntil(v.dueDate) >= 0 && daysUntil(v.dueDate) <= SOON_DAYS), 'pending');
 
-  const rowProps = (section, view) => {
-    const key = `${section}:${view.card.id}`;
-    return {
-      view,
-      showPeople: isAll,
-      open: expanded === key,
-      onToggle: () => setExpanded(expanded === key ? null : key),
-      onSettled,
-      onEdit: setEditing,
-    };
-  };
+  const row = (view, props) => (
+    <CardRow
+      key={view.key}
+      view={view}
+      amount={view.pending}
+      showPeople={isAll}
+      open={expanded === view.key}
+      onToggle={() => setExpanded(expanded === view.key ? null : view.key)}
+      onSettled={onSettled}
+      onEdit={setEditing}
+      {...props}
+    />
+  );
+  const dueRow = (view, props) =>
+    row(view, { ...props, notes: isAll && view.bill?.paid > 0 ? [{ text: `pago ${formatCurrency(view.bill.paid)}`, color: STATUS.good }] : [] });
 
   return (
     <div>
       {people.length > 1 && (
-        <div className="flex gap-1.5 overflow-x-auto pb-2 mb-1 -mx-1 px-1">
+        <div className="flex gap-1.5 overflow-x-auto pb-2 mb-2 -mx-1 px-1">
           {[{ id: ALL_ID, name: 'Todos' }, ...people].map((p) => (
             <button
               key={p.id}
               type="button"
               aria-pressed={p.id === personId}
               onClick={() => setSelectedId(p.id)}
-              className={`shrink-0 rounded-full px-3 py-1.5 text-sm font-medium border ${
+              className={`shrink-0 flex items-center gap-1.5 rounded-full py-1.5 pr-3 text-sm font-medium border ${p.id === ALL_ID ? 'pl-3' : 'pl-1.5'} ${
                 p.id === personId ? 'bg-blue-600 text-white border-blue-600' : 'border-black/10 dark:border-white/15 text-ink2 dark:text-ink2dk'
               }`}
             >
+              {p.id !== ALL_ID && <PersonDot person={p} />}
               {p.name}
             </button>
           ))}
         </div>
       )}
 
-      <div className="py-1">
+      <div className="mb-3">
         <p className="text-xs text-muted">{isAll ? 'Falta pagar nas faturas' : `Falta pagar · ${people.find((p) => p.id === personId).name}`}</p>
-        <p className="text-2xl font-bold tabular-nums">{formatCurrency(sumOf(due, 'pending') + lateTotal)}</p>
+        <p className="text-2xl font-bold tabular-nums">{formatCurrency(sumOf(due, 'pending'))}</p>
+        {lateTotal > 0 && (
+          <p className="text-xs font-medium" style={{ color: STATUS.critical }}>
+            {formatCurrency(lateTotal)} já venceram
+          </p>
+        )}
+        {soonTotal > 0 && (
+          <p className="text-xs font-medium" style={{ color: STATUS.warning }}>
+            {formatCurrency(soonTotal)} vencem em até {SOON_DAYS} dias
+          </p>
+        )}
       </div>
 
-      {due.length + late.length > 0 ? (
-        <ul className="divide-y divide-black/5 dark:divide-white/10">
-          {late.length > 0 && (
-            <DueGroup title="Atrasado" status={{ text: 'faturas anteriores', color: STATUS.critical }}>
-              {late.map((v) => (
-                <CardRow key={v.card.id} {...rowProps('late', v)} amount={v.pending} wide />
-              ))}
-            </DueGroup>
-          )}
+      {due.length > 0 ? (
+        <ul className="space-y-2">
           {groupByDueDate(due).map((g) => (
-            <DueGroup key={g.date} title={formatDateShort(g.date)} status={dueStatus(g.date)}>
-              {g.rows.length > 1 && (
-                <p className="flex justify-between gap-3 pt-2 pb-1 text-xs font-semibold text-muted">
-                  <span>{g.rows.length} faturas</span>
-                  <span className="tabular-nums pr-[18px]">{formatCurrency(g.total)}</span>
-                </p>
-              )}
-              {g.rows.map((v) => (
-                <CardRow
-                  key={v.card.id}
-                  {...rowProps('due', v)}
-                  amount={v.pending}
-                  amountNote={v.pending < v.spent ? `de ${formatCurrency(v.spent)}` : null}
-                  notes={isAll && v.bill?.paid > 0 ? [{ text: `${formatCurrency(v.bill.paid)} já pagos`, color: STATUS.good }] : []}
-                  wide
-                />
-              ))}
-            </DueGroup>
+            <DueBlock key={g.date} group={g} row={dueRow} />
           ))}
         </ul>
       ) : (
@@ -408,32 +436,32 @@ export default function CardDueList({ cardInvoices, onSettled }) {
 
       {done.length > 0 && (
         <Section title="Quitadas" total={sumOf(done, 'spent')}>
-          {done.map((v) => (
-            <CardRow key={v.card.id} {...rowProps('done', v)} amount={v.spent} strongAmount={false} notes={doneNotes(v)} />
-          ))}
+          {done.map((v) =>
+            row(v, {
+              amount: v.spent,
+              muted: true,
+              subtitle: <span className="block text-xs text-muted">vencimento {formatDateShort(v.dueDate)}</span>,
+              notes: doneNotes(v),
+            }),
+          )}
         </Section>
       )}
 
       {instant.length > 0 && (
         <Section title="Já pago na hora, sem fatura" total={sumOf(instant, 'spent')}>
-          {instant.map((v) => (
-            <CardRow
-              key={v.card.id}
-              {...rowProps('instant', v)}
-              amount={v.spent}
-              strongAmount={false}
-              notes={isAll ? [benefitNote(v)].filter(Boolean) : []}
-              showSettle={false}
-            />
-          ))}
+          {instant.map((v) =>
+            row(v, { amount: v.spent, muted: true, showSettle: false, notes: isAll ? [benefitNote(v)].filter(Boolean) : [] }),
+          )}
         </Section>
       )}
 
-      {empty.length > 0 && <p className="mt-3 text-xs text-muted">Sem compras neste mês: {empty.map((c) => c.paymentMethod.name).join(', ')}.</p>}
+      {empty.length > 0 && (
+        <p className="mt-3 px-3 text-xs text-muted">Sem compras neste mês: {empty.map((c) => shortName(c.paymentMethod.name)).join(', ')}.</p>
+      )}
 
       {editing && (
         <Modal title="Editar gasto" onClose={() => setEditing(null)}>
-          <ExpenseEditForm expense={editing} onSave={handleSave} onCancel={() => setEditing(null)} saving={saving} />
+          <ExpenseEditForm expense={editing} onSave={handleSave} onCancel={() => setEditing(null)} onDelete={handleDelete} saving={saving} />
         </Modal>
       )}
     </div>

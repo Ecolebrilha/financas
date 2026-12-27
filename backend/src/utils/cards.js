@@ -1,9 +1,9 @@
 const prisma = require('../db');
-const { dueDateForPeriodLabel, PRIMARY_CYCLE_DAY, periodLabelForDate, invoicePeriodForMonthParam, localNow } = require('./dates');
+const { dueDateForPeriodLabel, monthKey, PRIMARY_CYCLE_DAY, periodLabelForDate, invoicePeriodForMonthParam, localNow } = require('./dates');
 const { round2 } = require('./aggregate');
 const { cached } = require('./cache');
 const { materializePeriod } = require('./materialize');
-const { effectiveDate, periodLabelFor } = require('./billing');
+const { effectiveDate, periodLabelFor, dueDateFor } = require('./billing');
 
 // Separa os lançamentos de um cartão por pessoa: a lista de compras de cada
 // uma, quanto gastou e quanto ainda falta quitar.
@@ -46,6 +46,35 @@ function groupByPerson(expenses) {
     .sort((a, b) => b.pending - a.pending);
 }
 
+// Separa os lançamentos de um cartão por dia de vencimento, do mais próximo ao
+// mais distante. Estorno não vence sozinho: em cartão com um vencimento por
+// compra, vai junto da maior compra da mesma pessoa naquele mês.
+function splitByDue(expenses, card) {
+  const dueOf = (e) => dueDateFor(e, card).getTime();
+  const groups = new Map();
+  for (const e of expenses) {
+    let key = dueOf(e);
+    if (e.amount < 0 && card.dueDateFollowsPurchase) {
+      const month = monthKey(new Date(key));
+      const purchases = expenses.filter((x) => x.amount > 0 && x.personId === e.personId && monthKey(new Date(dueOf(x))) === month);
+      if (purchases.length > 0) key = dueOf(purchases.reduce((max, x) => (x.amount > max.amount ? x : max)));
+    }
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(e);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([time, rows]) => {
+      const byPerson = groupByPerson(rows);
+      return {
+        dueDate: new Date(time),
+        total: round2(rows.reduce((s, e) => s + e.amount, 0)),
+        pending: round2(byPerson.reduce((s, p) => s + p.pending, 0)),
+        byPerson,
+      };
+    });
+}
+
 // Para cada cartão de crédito ativo (e também Pix/Flash, que não têm
 // fatura de verdade mas funcionam do mesmo jeito pra fins de "quem deve
 // quanto"), calcula o vencimento e a lista de compras do período
@@ -59,7 +88,8 @@ function groupByPerson(expenses) {
 // quanto ainda está pendente de faturas ANTERIORES a esse período — pra
 // não fazer uma dívida antiga sumir só porque você navegou pro mês
 // seguinte, mas também sem inflar o total do período atual com ela.
-// priorByPerson traz essas compras atrasadas, separadas por pessoa.
+// priorDues traz essas compras separadas por vencimento e por pessoa (a fatura
+// anterior de um cartão que vence depois do dia 10 pode nem ter vencido ainda).
 function getCardInvoices(monthParam) {
   return cached(`cards:${monthParam}:${periodLabelForDate(localNow())}`, () => computeCardInvoices(monthParam));
 }
@@ -106,18 +136,12 @@ async function computeCardInvoices(monthParam) {
     }
     const total = matching.reduce((s, e) => s + e.amount, 0);
 
-    // Cartões com vencimento fixo (a maioria): o "vence" do período é
-    // sempre o mesmo dia pra todo mundo. Cartões com
-    // dueDateFollowsPurchase (ex: Renner) não têm esse corte único —
-    // cada compra vence num dia diferente, então mostra a MAIS PRÓXIMA
-    // entre as compras do período (a mais urgente: é a que precisa ser
-    // paga primeiro, então é ela quem deve guiar o alarme/contagem de
-    // dias, não a última do lote).
-    const due = card.dueDateFollowsPurchase
-      ? matching.length > 0
-        ? new Date(Math.min(...matching.map((e) => effectiveDate(e).getTime())))
-        : dueDateForPeriodLabel(monthParam, dueDay)
-      : dueDateForPeriodLabel(monthParam, dueDay);
+    // Vencimento fixo (a maioria): um só no período. Com
+    // dueDateFollowsPurchase (ex: Renner) há um por dia de compra, e quem
+    // guia o alarme é o mais próximo ainda pendente.
+    const dues = splitByDue(matching, card);
+    const nextDue = card.dueDateFollowsPurchase && (dues.find((d) => d.pending > 0) || dues[0]);
+    const due = nextDue ? nextDue.dueDate : dueDateForPeriodLabel(monthParam, dueDay);
 
     const byPerson = groupByPerson(matching);
     const effectiveCard = dynamicLimits.has(card.id) ? { ...card, creditLimit: dynamicLimits.get(card.id) } : card;
@@ -129,8 +153,9 @@ async function computeCardInvoices(monthParam) {
       itemCount: matching.length,
       totalPending: round2(byPerson.reduce((s, p) => s + p.pending, 0)),
       priorPendingTotal: round2(priorPending.reduce((s, e) => s + e.amount, 0)),
-      priorByPerson: groupByPerson(priorPending),
+      priorDues: splitByDue(priorPending, card),
       byPerson,
+      dues,
     });
   }
   return results;

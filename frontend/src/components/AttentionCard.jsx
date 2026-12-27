@@ -39,14 +39,18 @@ export default function AttentionCard({ summary, bills, month, reloadKey }) {
   const alerts = [];
 
   for (const c of bills?.cards || []) {
-    const days = daysBetween(today, toInputDate(c.dueDate));
-    if (c.remaining > 0 && days <= DUE_SOON_DAYS) {
-      alerts.push({
-        key: `bill-${c.id}`,
-        urgent: days <= 2,
-        text: `${c.name} ${dueText(days)}: falta ${formatCurrency(c.remaining)}`,
-        href: '#contas',
-      });
+    // Um aviso por vencimento (a Renner tem mais de um no mês).
+    for (const due of c.dues || [c]) {
+      const dueDate = toInputDate(due.dueDate);
+      const days = daysBetween(today, dueDate);
+      if (due.remaining > 0 && days <= DUE_SOON_DAYS) {
+        alerts.push({
+          key: `bill-${c.id}-${dueDate}`,
+          urgent: days <= 2,
+          text: `${c.name} ${dueText(days)}: falta ${formatCurrency(due.remaining)}`,
+          href: '#contas',
+        });
+      }
     }
   }
 

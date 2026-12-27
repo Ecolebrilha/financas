@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useAppData } from '../context/AppDataContext';
 import { TextField, NumberField, MoneyField, DateField, MonthField, TextAreaField, SelectField, PrimaryButton } from './fields';
 import PersonPicker from './PersonPicker';
-import { toInputDate } from '../lib/format';
+import { shiftMonthKey, toInputDate } from '../lib/format';
 import { invoiceHint, invoiceMonth } from '../lib/invoice';
 
 // Itens ativos + o atual do gasto, mesmo que ele tenha sido inativado
@@ -49,8 +49,14 @@ export default function ExpenseEditForm({ expense, onSave, onCancel, onDelete, s
   // Data de cobrança pro aviso da fatura (a completa, se a fatura não mudou).
   function hintBillingDate() {
     if (form.billingDate !== initialBilling) return form.billingDate ? `${form.billingDate}-01` : '';
-    // Compra avulsa em cartão que vence 1 mês depois: a fatura segue a data.
-    if (selectedMethod?.dueDateFollowsPurchase && !expense.installmentGroupId) return '';
+    // Fora de parcelamento, em cartão que segue a data da compra: a fatura anda
+    // junto com a data, na mesma distância em meses (1, se o cartão mudou).
+    if (selectedMethod?.dueDateFollowsPurchase && !expense.installmentGroupId) {
+      if (!expense.billingDate || form.paymentMethodId !== expense.paymentMethodId || !form.date) return '';
+      const monthNumber = (key) => Number(key.slice(0, 4)) * 12 + Number(key.slice(5, 7));
+      const months = Math.max(monthNumber(toInputDate(expense.billingDate)) - monthNumber(initialDate), 1);
+      return `${shiftMonthKey(form.date.slice(0, 7), months)}-01`;
+    }
     if (expense.billingDate) return toInputDate(expense.billingDate);
     return groupDateChanged ? initialDate : '';
   }

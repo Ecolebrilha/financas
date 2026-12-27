@@ -40,6 +40,13 @@ export function formatDateShort(isoOrDate) {
   return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'UTC' }).format(date);
 }
 
+// "11/01 e 24/01": os vencimentos de uma fatura (`dueDates` ou `dues`, quando
+// há mais de um; senão, só o `dueDate`).
+export function formatDueDates({ dueDate, dueDates, dues }) {
+  const all = dueDates || dues?.map((d) => d.dueDate) || [];
+  return new Intl.ListFormat('pt-BR').format((all.length > 0 ? all : [dueDate]).map(formatDateShort));
+}
+
 // Date -> "YYYY-MM-DD" (pra inputs type=date, sempre em UTC)
 export function toInputDate(isoOrDate) {
   const date = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;

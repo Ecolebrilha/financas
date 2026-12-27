@@ -9,7 +9,7 @@ import CardWithdrawalAdvice from '../components/CardWithdrawalAdvice';
 import { MoneyField, PrimaryButton } from '../components/fields';
 import { IconEdit, IconPlus } from '../components/icons';
 import { STATUS } from '../lib/colors';
-import { formatCurrency, formatDate, formatDateShort, toInputDate } from '../lib/format';
+import { formatCurrency, formatDate, formatDateShort, formatDueDates, toInputDate } from '../lib/format';
 
 function timeAgo(iso) {
   if (!iso) return 'ainda não informado';
@@ -247,7 +247,7 @@ export default function Cash() {
     value: formatCurrency(i.amount),
   }));
   const personSection = (p) => ({ title: `${p.icon || '👤'} ${p.name}`, total: formatCurrency(p.owed), rows: itemRows(p.items) });
-  const cardSection = (c) => ({ title: `${c.name} · vence ${formatDateShort(c.dueDate)}`, total: formatCurrency(c.own), rows: itemRows(c.items) });
+  const cardSection = (c) => ({ title: `${c.name} · vence ${formatDueDates(c)}`, total: formatCurrency(c.own), rows: itemRows(c.items) });
   const openPerson = (p) =>
     setDetail({
       title: `${p.name} te deve`,
@@ -258,7 +258,7 @@ export default function Cash() {
   const openCard = (c) =>
     setDetail({
       title: c.name,
-      note: `Sua parte da fatura (vence ${formatDateShort(c.dueDate)}). Fatura inteira: ${formatCurrency(c.invoiceTotal)}.`,
+      note: `Sua parte da fatura (vence ${formatDueDates(c)}). Fatura inteira: ${formatCurrency(c.invoiceTotal)}.`,
       sections: [{ rows: itemRows(c.items) }],
       total: formatCurrency(c.own),
     });
@@ -488,7 +488,7 @@ export default function Cash() {
           <Line
             key={c.id}
             label={c.name}
-            hint={`vence ${formatDateShort(c.dueDate)} · fatura inteira ${formatCurrency(c.invoiceTotal)}${c.own === 0 ? ' (só de outras pessoas)' : ''}`}
+            hint={`vence ${formatDueDates(c)} · fatura inteira ${formatCurrency(c.invoiceTotal)}${c.own === 0 ? ' (só de outras pessoas)' : ''}`}
             value={c.own > 0 ? `− ${formatCurrency(c.own)}` : formatCurrency(0)}
             color={c.own > 0 ? STATUS.critical : undefined}
             onClick={() => openCard(c)}
