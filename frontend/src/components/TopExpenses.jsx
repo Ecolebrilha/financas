@@ -46,7 +46,7 @@ export default function TopExpenses({ expenses, onSelect }) {
 
   return (
     <div>
-      <div className="flex gap-1.5 overflow-x-auto pb-2 mb-1 -mx-1 px-1">
+      <div className="flex flex-wrap gap-1.5 mb-3">
         {people.map((p) => (
           <button
             key={p.id}
