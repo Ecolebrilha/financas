@@ -243,7 +243,12 @@ export default function Dashboard() {
       {summary && tab === 'cartoes' && (
         <>
           <Card title="Vencimento dos cartões">
-            <CardDueList cardInvoices={summary.cardInvoices} onSettled={load} />
+            <CardDueList
+              cardInvoices={summary.cardInvoices}
+              isCurrent={month === currentMonth}
+              onGoToCurrent={() => go({ nextMonth: currentMonth })}
+              onSettled={load}
+            />
           </Card>
 
           <Card title="Limites de crédito">
