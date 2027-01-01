@@ -327,7 +327,10 @@ function duesOf(c) {
   return { current, prior: c.priorDues || [] };
 }
 
-export default function CardDueList({ cardInvoices, onSettled }) {
+// O que ficou sem quitar de faturas anteriores só entra na lista no período
+// atual (`isCurrent`). Nos outros meses ele empurraria pra baixo as faturas do
+// mês escolhido, então vira um aviso com atalho (`onGoToCurrent`).
+export default function CardDueList({ cardInvoices, isCurrent, onGoToCurrent, onSettled }) {
   const showToast = useToast();
   const deleteExpense = useDeleteExpense();
   const [expanded, setExpanded] = useState(null);
@@ -362,7 +365,7 @@ export default function CardDueList({ cardInvoices, onSettled }) {
 
   // Só quem tem alguma compra aqui; quem estava escolhido pode não ter
   // nenhuma no mês pra onde você navegou.
-  const allBuckets = cardInvoices.flatMap((c) => [...c.byPerson, ...duesOf(c).prior.flatMap((d) => d.byPerson)]);
+  const allBuckets = cardInvoices.flatMap((c) => [...c.byPerson, ...(isCurrent ? duesOf(c).prior.flatMap((d) => d.byPerson) : [])]);
   const people = [...new Map(allBuckets.map((b) => [b.person.id, b.person])).values()].sort(byPersonOrder);
   const personId = people.some((p) => p.id === selectedId) ? selectedId : ALL_ID;
   const isAll = personId === ALL_ID;
@@ -377,7 +380,8 @@ export default function CardDueList({ cardInvoices, onSettled }) {
   const prior = viewsOf(credit, 'prior').filter((v) => v.pending > 0);
   const instant = viewsOf(cardInvoices.filter((c) => !isCredit(c)), 'current');
   const isDone = (v) => v.pending <= 0 || isBillPaid(v);
-  const due = [...prior, ...invoices.filter((v) => !isDone(v))];
+  const due = [...(isCurrent ? prior : []), ...invoices.filter((v) => !isDone(v))];
+  const priorTotal = isCurrent ? 0 : sumOf(prior, 'pending');
   const done = invoices.filter(isDone).sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
   const empty = isAll ? cardInvoices.filter((c) => c.itemCount === 0) : [];
   const lateTotal = sumOf(due.filter((v) => daysUntil(v.dueDate) < 0), 'pending');
@@ -435,6 +439,13 @@ export default function CardDueList({ cardInvoices, onSettled }) {
           </p>
         )}
       </div>
+
+      {priorTotal > 0 && (
+        <button type="button" onClick={onGoToCurrent} className="w-full mb-3 text-left text-xs text-muted">
+          Fora deste total, há {formatCurrency(priorTotal)} de faturas anteriores sem quitar.{' '}
+          <span className="font-medium text-accent">Ver no período atual</span>
+        </button>
+      )}
 
       {due.length > 0 ? (
         <ul className="space-y-2">
