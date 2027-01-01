@@ -1,6 +1,8 @@
 const express = require('express');
 const prisma = require('../db');
 const { INCOME_TYPES } = require('../constants');
+const { materializePeriod } = require('../utils/materialize');
+const { invoicePeriodForMonthParam } = require('../utils/dates');
 
 const router = express.Router();
 
@@ -9,9 +11,16 @@ function parseDate(str) {
 }
 
 router.get('/', async (req, res) => {
-  const { month, personId, type, from, to } = req.query;
+  const { month, period, personId, type, from, to } = req.query;
   const where = {};
-  if (month) {
+  if (period) {
+    // Mesmo período do Painel (dia 11 a dia 10): o Flash de janeiro cai no
+    // último dia útil de dezembro e continua em janeiro.
+    if (!/^\d{4}-\d{2}$/.test(period)) return res.status(400).json({ error: 'period deve ser YYYY-MM' });
+    await materializePeriod(period);
+    const { start, end } = invoicePeriodForMonthParam(period);
+    where.date = { gte: start, lt: end };
+  } else if (month) {
     const [y, m] = month.split('-').map(Number);
     where.date = { gte: new Date(Date.UTC(y, m - 1, 1)), lt: new Date(Date.UTC(y, m, 1)) };
   } else if (from || to) {

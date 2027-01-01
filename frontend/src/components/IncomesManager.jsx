@@ -4,11 +4,11 @@ import { useAppData } from '../context/AppDataContext';
 import { useToast } from '../context/ToastContext';
 import { useDeleteIncome } from '../hooks/useDeleteIncome';
 import Modal from './Modal';
-import MonthPicker from './MonthPicker';
+import PeriodPicker from './PeriodPicker';
 import { MoneyField, DateField, SelectField, TextField, PrimaryButton } from './fields';
 import { IconEdit, IconPlus, IconTrash } from './icons';
 import { INCOME_TYPE_LABELS } from '../lib/constants';
-import { currentMonthKey, formatCurrency, formatDate, toInputDate, todayInput } from '../lib/format';
+import { currentPeriodLabel, formatCurrency, formatDate, formatMonthLabel, periodLabelForDate, toInputDate, todayInput } from '../lib/format';
 
 export function IncomeForm({ initial, onSubmit, onCancel, onDelete, saving, submitLabel = 'Salvar' }) {
   const { activePeople } = useAppData();
@@ -39,6 +39,11 @@ export function IncomeForm({ initial, onSubmit, onCancel, onDelete, saving, subm
         <MoneyField label="Valor" min="0.01" value={form.amount} onChange={set('amount')} required />
         <DateField label="Data" value={form.date} onChange={set('date')} required />
       </div>
+      {form.date && (
+        <p className="text-xs text-muted">
+          Conta em {formatMonthLabel(periodLabelForDate(form.date)).toLowerCase()} (período do dia 11 ao dia 10).
+        </p>
+      )}
       <SelectField label="Tipo" value={form.type} onChange={set('type')} required>
         {Object.entries(INCOME_TYPE_LABELS).map(([value, label]) => (
           <option key={value} value={value}>
@@ -76,7 +81,7 @@ export function IncomeForm({ initial, onSubmit, onCancel, onDelete, saving, subm
 export default function IncomesManager() {
   const showToast = useToast();
   const deleteIncome = useDeleteIncome();
-  const [month, setMonth] = useState(currentMonthKey());
+  const [month, setMonth] = useState(currentPeriodLabel());
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -86,7 +91,7 @@ export default function IncomesManager() {
   function load() {
     setLoading(true);
     api.incomes
-      .list({ month })
+      .list({ period: month })
       .then(setItems)
       .catch((e) => showToast(e.message, 'error'))
       .finally(() => setLoading(false));
@@ -130,7 +135,7 @@ export default function IncomesManager() {
 
   return (
     <div className="space-y-3">
-      <MonthPicker month={month} onChange={setMonth} />
+      <PeriodPicker month={month} onChange={setMonth} />
       <div className="flex items-center justify-between">
         <span className="text-sm text-muted">Total: {formatCurrency(total)}</span>
         <button type="button" onClick={() => setCreating(true)} className="flex items-center gap-1 text-sm font-medium text-accent">
@@ -141,7 +146,7 @@ export default function IncomesManager() {
       {loading ? (
         <p className="text-sm text-muted py-2">Carregando…</p>
       ) : items.length === 0 ? (
-        <p className="text-sm text-muted py-2">Nenhuma receita neste mês.</p>
+        <p className="text-sm text-muted py-2">Nenhuma receita neste período.</p>
       ) : (
         <ul className="divide-y divide-black/5 dark:divide-white/10">
           {items.map((item) => (
