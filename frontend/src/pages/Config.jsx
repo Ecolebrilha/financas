@@ -1,4 +1,4 @@
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import { useAppData } from '../context/AppDataContext';
 import { api } from '../api/client';
 import Card from '../components/Card';
@@ -118,6 +118,7 @@ export default function Config() {
   const appData = useAppData();
   const { people, categories, paymentMethods, reload } = appData;
   const { section } = useParams();
+  const location = useLocation();
 
   if (!section) {
     return (
@@ -197,6 +198,7 @@ export default function Config() {
             items={paymentMethods}
             onChanged={reload}
             fields={CARD_FIELDS}
+            initialEditId={location.state?.editId}
             describe={describeCard}
           />
         )}

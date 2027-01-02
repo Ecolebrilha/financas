@@ -38,6 +38,7 @@ const METHOD_ALIASES = [
   { words: ['biscuit', 'lebiscuit'], match: 'biscuit', drop: false },
   { words: ['atacarejo'], match: 'atacarejo', drop: false },
   { words: ['studio', 'studioz'], match: 'studio', drop: false },
+  { words: ['avenida'], match: 'avenida', drop: false },
   { words: ['tio'], match: 'tio', drop: true },
 ];
 

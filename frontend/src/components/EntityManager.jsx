@@ -127,11 +127,12 @@ function EntityForm({ fields, initial, onSubmit, onCancel, onToggleActive, savin
 
 // Gerenciador CRUD genérico pras entidades de apoio (pessoas, categorias,
 // métodos de pagamento): mesma lista + form de criar/editar + inativar.
-export default function EntityManager({ labels, api, items, fields, describe, onChanged }) {
+export default function EntityManager({ labels, api, items, fields, describe, onChanged, initialEditId }) {
   const showToast = useToast();
   const confirm = useConfirm();
   const [creating, setCreating] = useState(false);
-  const [editingItem, setEditingItem] = useState(null);
+  // initialEditId: veio de outra tela pra editar um item específico.
+  const [editingItem, setEditingItem] = useState(() => items.find((i) => i.id === initialEditId) ?? null);
   const [saving, setSaving] = useState(false);
   const [showInactive, setShowInactive] = useState(false);
 
