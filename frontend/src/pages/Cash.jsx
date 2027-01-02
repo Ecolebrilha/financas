@@ -316,7 +316,8 @@ export default function Cash() {
       sections: [
         {
           rows: [
-            { key: 'l', label: c.baseIsLeftover ? 'Sobra do período anterior' : 'Depositado neste período', value: formatCurrency(c.base) },
+            ...(c.carry > 0 ? [{ key: 'c', label: 'Sobra do período anterior', value: formatCurrency(c.carry) }] : []),
+            ...(c.deposited > 0 || !c.carry ? [{ key: 'l', label: 'Depositado neste período', value: formatCurrency(c.deposited ?? c.base) }] : []),
             { key: 'u', label: 'Gasto desde o dia 11', value: `− ${formatCurrency(c.spent)}` },
             ...(c.scheduled > 0 ? [{ key: 's', label: 'Já lançado pros próximos dias', value: `− ${formatCurrency(c.scheduled)}` }] : []),
             { key: 'a', label: 'No cartão agora', value: formatCurrency(c.available) },

@@ -2,7 +2,7 @@ const prisma = require('../db');
 const { shiftMonthKey, invoicePeriodForMonthParam, periodLabelForDate, localNow } = require('./dates');
 const { round2, sum, groupSumByEntity } = require('./aggregate');
 const { materializePeriod } = require('./materialize');
-const { getUsedCreditLimits, getDynamicCreditLimits } = require('./cards');
+const { getUsedCreditLimits, getDynamicCreditLimits, getFlashCarry } = require('./cards');
 const { matchesInvoicePeriod } = require('./billing');
 const { cached } = require('./cache');
 
@@ -97,9 +97,10 @@ async function computePeriodData(monthParam) {
   let incomesForBalance = incomes;
   let linkedCardDetails = [];
   if (linkedCards.length > 0) {
-    const [usedByCard, dynamicByCard] = await Promise.all([
+    const [usedByCard, dynamicByCard, carryByCard] = await Promise.all([
       getUsedCreditLimits(linkedCards),
       getDynamicCreditLimits(linkedCards),
+      getFlashCarry(linkedCards),
     ]);
     // Período atual: vale o saldo do Flash AGORA (é o que dá pra sacar de
     // verdade, ver Caixa). Qualquer outro período (futuro ou passado): vale
@@ -118,6 +119,9 @@ async function computePeriodData(monthParam) {
         cardName: card.name,
         incomeType: card.creditLimitIncomeType,
         limit: round2(limit),
+        // Sobra do período anterior: fica fora do `limit` porque não é receita
+        // deste período. Quem soma é a Caixa (ver getFlashBalance).
+        carry: isCurrentPeriod && dynamicByCard.has(card.id) ? carryByCard.get(card.id) : 0,
         used,
         available,
         feeRate: WITHDRAWAL_FEE_RATES[1],

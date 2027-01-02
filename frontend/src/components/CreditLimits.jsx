@@ -49,7 +49,8 @@ export default function CreditLimits({ paymentMethods, onChanged }) {
     .map((pm) => {
       // effectiveCreditLimit é o limite "de verdade" pra cartão ligado a
       // uma receita fixa (ver creditLimitIncomeType no backend) — varia
-      // mês a mês com o que essa receita depositou; creditLimit fixo só
+      // mês a mês com o que essa receita depositou mais a sobra do período
+      // anterior (creditLimitCarry); creditLimit fixo só
       // entra como fallback se ainda não tiver receita lançada.
       const limit = pm.effectiveCreditLimit ?? pm.creditLimit;
       const used = pm.usedLimit || 0;
@@ -89,6 +90,11 @@ export default function CreditLimits({ paymentMethods, onChanged }) {
                 <p className="text-xs text-muted mt-1">
                   {formatCurrency(used)} usado de {formatCurrency(limit)} — toque pra ver o que está usando
                 </p>
+                {pm.creditLimitCarry > 0 && (
+                  <p className="text-xs text-muted">
+                    {formatCurrency(limit - pm.creditLimitCarry)} deste período + {formatCurrency(pm.creditLimitCarry)} que sobrou do anterior
+                  </p>
+                )}
               </button>
             </li>
           );

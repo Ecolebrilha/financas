@@ -1,7 +1,7 @@
 const express = require('express');
 const prisma = require('../db');
 const { simpleCrudRouter } = require('../utils/crudFactory');
-const { getUsedCreditLimits, getUsedLimitDetail, getDynamicCreditLimits } = require('../utils/cards');
+const { getUsedCreditLimits, getUsedLimitDetail, getEffectiveCreditLimits } = require('../utils/cards');
 const { PAYMENT_TYPES, INCOME_TYPES } = require('../constants');
 
 const router = express.Router();
@@ -26,13 +26,14 @@ router.get('/', async (req, res) => {
   const usedByCard = await getUsedCreditLimits(cardsWithLimit);
   // Pra cartão ligado a uma receita fixa (ver creditLimitIncomeType), o
   // limite "de verdade" não é o creditLimit fixo cadastrado — é quanto
-  // essa receita depositou no período atual. effectiveCreditLimit é esse
+  // essa receita depositou no período atual, mais a sobra do anterior
+  // (creditLimitCarry). effectiveCreditLimit é esse
   // valor (com o creditLimit fixo como fallback); creditLimit em si
   // continua intacto, é o que aparece pra editar em Mais → Cartões.
-  const dynamicByCard = await getDynamicCreditLimits(cardsWithLimit);
+  const dynamicByCard = await getEffectiveCreditLimits(cardsWithLimit);
   const withUsedLimit = items.map((pm) =>
     pm.creditLimit != null
-      ? { ...pm, usedLimit: usedByCard.get(pm.id) ?? 0, effectiveCreditLimit: dynamicByCard.get(pm.id) ?? pm.creditLimit }
+      ? { ...pm, usedLimit: usedByCard.get(pm.id) ?? 0, effectiveCreditLimit: dynamicByCard.get(pm.id)?.limit ?? pm.creditLimit, creditLimitCarry: dynamicByCard.get(pm.id)?.carry ?? 0 }
       : pm,
   );
   res.json(withUsedLimit);
