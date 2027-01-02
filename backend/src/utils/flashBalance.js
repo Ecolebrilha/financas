@@ -7,31 +7,22 @@ const { effectiveDate } = require('./billing');
 // 11 a dia 10): antes dele, o dinheiro que existe é a sobra do período
 // anterior, não o depósito que ainda não chegou.
 //
-// `detail` é o item de linkedCardDetails do período atual; `current` e
-// `previous` são os getPeriodData do período atual e do anterior.
-function getFlashBalance(detail, current, previous, now) {
+// `detail` é o item de linkedCardDetails do período atual e `current`, o
+// getPeriodData dele.
+function getFlashBalance(detail, current, now) {
   const net = (value) => round2(value * (1 - detail.feeRate));
   const deposits = current.incomes.filter((i) => i.type === detail.incomeType);
   const upcoming = deposits.filter((i) => new Date(i.date) > now);
-  const onCard = (data) => data.expenses.filter((e) => e.paymentMethodId === detail.cardId);
+  const onCard = current.expenses.filter((e) => e.paymentMethodId === detail.cardId);
   // O resto de `used` são gastos já lançados com data futura (ex: feira fixa).
-  const spent = round2(sum(onCard(current).filter((e) => effectiveDate(e) <= now), 'amount'));
+  const spent = round2(sum(onCard.filter((e) => effectiveDate(e) <= now), 'amount'));
   const spentLater = round2(detail.used - spent);
   const upcomingTotal = round2(sum(upcoming, 'amount'));
 
-  let base; // de onde sai o saldo de agora
-  let baseIsLeftover = false;
-  if (deposits.length === 0) {
-    base = detail.limit; // sem receita lançada: vale o limite fixo do cadastro
-  } else if (upcoming.length < deposits.length) {
-    // Já caiu depósito neste período. A sobra anterior não soma de novo: ela
-    // costuma ser lançada junto no valor da receita.
-    base = round2(detail.limit - upcomingTotal);
-  } else {
-    baseIsLeftover = true;
-    const deposited = sum(previous.incomes.filter((i) => i.type === detail.incomeType), 'amount');
-    base = deposited > 0 ? Math.max(round2(deposited - sum(onCard(previous), 'amount')), 0) : 0;
-  }
+  // O saldo de agora sai do que já caiu neste período (ou do limite fixo do
+  // cadastro, se não há receita lançada) mais a sobra do anterior.
+  const deposited = round2(detail.limit - upcomingTotal);
+  const base = round2(deposited + detail.carry);
 
   // Gasto além do que havia no cartão sai do próximo depósito, pra nada sumir
   // da conta do fim do período.
@@ -44,8 +35,7 @@ function getFlashBalance(detail, current, previous, now) {
 
   return {
     ...detail,
-    base,
-    baseIsLeftover,
+    deposited,
     spent,
     scheduled: later,
     available: availableNow,

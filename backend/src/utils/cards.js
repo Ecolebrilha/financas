@@ -1,5 +1,13 @@
 const prisma = require('../db');
-const { dueDateForPeriodLabel, monthKey, PRIMARY_CYCLE_DAY, periodLabelForDate, invoicePeriodForMonthParam, localNow } = require('./dates');
+const {
+  dueDateForPeriodLabel,
+  monthKey,
+  shiftMonthKey,
+  PRIMARY_CYCLE_DAY,
+  periodLabelForDate,
+  invoicePeriodForMonthParam,
+  localNow,
+} = require('./dates');
 const { round2 } = require('./aggregate');
 const { cached } = require('./cache');
 const { materializePeriod } = require('./materialize');
@@ -105,13 +113,13 @@ async function computeCardInvoices(monthParam) {
     include: { dueDateChanges: true },
     orderBy: { sortOrder: 'asc' },
   });
-  // Mesma troca de creditLimit fixo pelo dinâmico (ver getDynamicCreditLimits)
+  // Mesma troca de creditLimit fixo pelo dinâmico (ver getEffectiveCreditLimits)
   // feita em GET /payment-methods — precisa de novo aqui porque esta
   // função busca os cartões direto do banco, sem passar por lá.
   // Todos os lançamentos de todos os cartões numa consulta só (antes era
   // uma por cartão, em sequência).
   const [dynamicLimits, allExpenses] = await Promise.all([
-    getDynamicCreditLimits(cards, monthParam),
+    getEffectiveCreditLimits(cards, monthParam),
     prisma.expense.findMany({
       // valor zero = gasto fixo pulado no mês (ver DELETE /expenses/:id)
       where: { paymentMethodId: { in: cards.map((c) => c.id) }, amount: { not: 0 } },
@@ -149,7 +157,7 @@ async function computeCardInvoices(monthParam) {
     const due = nextDue ? nextDue.dueDate : changedDueDate(dueDateForPeriodLabel(monthParam, dueDay), card);
 
     const byPerson = groupByPerson(matching);
-    const effectiveCard = dynamicLimits.has(card.id) ? { ...card, creditLimit: dynamicLimits.get(card.id) } : card;
+    const effectiveCard = dynamicLimits.has(card.id) ? { ...card, creditLimit: dynamicLimits.get(card.id).limit, creditLimitCarry: dynamicLimits.get(card.id).carry } : card;
 
     results.push({
       paymentMethod: effectiveCard,
@@ -287,10 +295,10 @@ async function getUsedLimitDetail(cardId) {
 // Pra cartões com creditLimitIncomeType preenchido (ex: Flash/VA-VR
 // ligado à receita fixa "Benefício"), o limite efetivo não é o
 // creditLimit fixo cadastrado — é quanto essa receita realmente
-// depositou no período pedido (o atual, por padrão; pode variar mês a mês,
-// ex: sobra do mês anterior somada). Devolve só os cartões que têm essa ligação; quem não
-// tem fica de fora do Map (o chamador usa o creditLimit fixo como
-// fallback).
+// depositou no período pedido (o atual, por padrão). Devolve só os cartões
+// que têm essa ligação; quem não tem fica de fora do Map (o chamador usa o
+// creditLimit fixo como fallback). A sobra do período anterior vem à parte,
+// ver getFlashCarry.
 async function getDynamicCreditLimits(cards, monthParam = periodLabelForDate(localNow())) {
   const linked = cards.filter((c) => c.creditLimitIncomeType);
   if (linked.length === 0) return new Map();
@@ -309,4 +317,58 @@ async function getDynamicCreditLimits(cards, monthParam = periodLabelForDate(loc
   return result;
 }
 
-module.exports = { getCardInvoices, getUsedCreditLimits, getUsedLimitDetail, getDynamicCreditLimits };
+// Primeiro período que recebe a sobra do anterior. Antes dele a sobra era
+// lançada à mão, junto no valor da receita: somar de novo contaria em dobro.
+const FLASH_CARRY_START = '2027-01';
+
+// Quanto sobrou no cartão (Flash) ao fim do período anterior a `monthParam`:
+// depósitos menos gastos, somando período a período desde o começo. Saldo de
+// cartão pré-pago não fica negativo. Período futuro não recebe sobra: o
+// anterior ainda não fechou e o saldo de hoje já conta no período atual.
+async function getFlashCarry(cards, monthParam = periodLabelForDate(localNow())) {
+  const linked = cards.filter((c) => c.creditLimitIncomeType);
+  const carry = new Map(linked.map((c) => [c.id, 0]));
+  if (linked.length === 0 || monthParam < FLASH_CARRY_START || monthParam > periodLabelForDate(localNow())) return carry;
+
+  await materializePeriod(shiftMonthKey(monthParam, -1));
+  const first = shiftMonthKey(FLASH_CARRY_START, -1);
+  const [incomes, expenses] = await Promise.all([
+    prisma.income.findMany({
+      where: {
+        type: { in: [...new Set(linked.map((c) => c.creditLimitIncomeType))] },
+        date: { gte: invoicePeriodForMonthParam(first).start, lt: invoicePeriodForMonthParam(monthParam).start },
+      },
+    }),
+    prisma.expense.findMany({ where: { paymentMethodId: { in: linked.map((c) => c.id) } } }),
+  ]);
+  for (const card of linked) {
+    let left = 0;
+    for (let period = first; period < monthParam; period = shiftMonthKey(period, 1)) {
+      const deposited = incomes
+        .filter((i) => i.type === card.creditLimitIncomeType && periodLabelForDate(i.date) === period)
+        .reduce((s, i) => s + i.amount, 0);
+      const spent = expenses
+        .filter((e) => e.paymentMethodId === card.id && periodLabelFor(effectiveDate(e), card) === period)
+        .reduce((s, e) => s + e.amount, 0);
+      left = Math.max(round2(left + deposited - spent), 0);
+    }
+    carry.set(card.id, left);
+  }
+  return carry;
+}
+
+// Limite que as telas mostram: o depósito do período mais a sobra do
+// anterior. `carry` vai junto pra tela explicar de onde vem a soma.
+async function getEffectiveCreditLimits(cards, monthParam) {
+  const [deposits, carries] = await Promise.all([getDynamicCreditLimits(cards, monthParam), getFlashCarry(cards, monthParam)]);
+  return new Map([...deposits].map(([id, deposit]) => [id, { limit: round2(deposit + carries.get(id)), carry: carries.get(id) }]));
+}
+
+module.exports = {
+  getCardInvoices,
+  getUsedCreditLimits,
+  getUsedLimitDetail,
+  getDynamicCreditLimits,
+  getFlashCarry,
+  getEffectiveCreditLimits,
+};

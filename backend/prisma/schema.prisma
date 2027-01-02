@@ -74,8 +74,8 @@ model PaymentMethod {
   // deixa de ser o creditLimit fixo acima e passa a ser a soma das
   // Income do período atual com esse type — pra cartões tipo Flash
   // (VA/VR), cujo "limite" é literalmente quanto a receita fixa daquele
-  // benefício depositou nesse mês (pode variar: ex. sobra do mês
-  // anterior somada na receita). creditLimit vira só o valor de
+  // benefício depositou nesse mês, mais a sobra do período anterior
+  // (ver getFlashCarry). creditLimit vira só o valor de
   // referência/fallback caso ainda não tenha receita lançada no período.
   creditLimitIncomeType String?
   // Valor fixo mensal (ex: anuidade diferenciada) que já vem embutido

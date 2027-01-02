@@ -1,5 +1,5 @@
 const prisma = require('../db');
-const { periodLabelForDate, shiftMonthKey, localNow } = require('./dates');
+const { periodLabelForDate, localNow } = require('./dates');
 const { getFlashBalance } = require('./flashBalance');
 const { round2, sum } = require('./aggregate');
 const { getCardInvoices } = require('./cards');
@@ -54,8 +54,7 @@ async function computeCashOverview() {
   // fixa): já é líquido da taxa de saque em 1x — ver getPeriodData.
   // Aqui só conta o que está no cartão agora; o depósito que ainda não caiu
   // vai em "vai entrar" (ver getFlashBalance).
-  const previous = data.linkedCardDetails.length > 0 ? await getPeriodData(shiftMonthKey(todayKey, -1)) : null;
-  const flashCards = data.linkedCardDetails.map((detail) => getFlashBalance(detail, data, previous, now));
+  const flashCards = data.linkedCardDetails.map((detail) => getFlashBalance(detail, data, now));
   const flashNet = round2(sum(flashCards, 'netWithdrawable'));
 
   const separateItems = unpaidRows.map((e) => ({

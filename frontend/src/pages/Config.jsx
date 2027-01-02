@@ -89,7 +89,7 @@ const CARD_FIELDS = [
   {
     key: 'creditLimitIncomeType',
     label: 'O limite vem de uma receita fixa',
-    hint: 'Ex: Flash. O limite passa a ser o que essa receita depositou no período.',
+    hint: 'Ex: Flash. O limite passa a ser o que essa receita depositou no período, mais a sobra do anterior.',
     type: 'select',
     options: INCOME_TYPE_OPTIONS,
     emptyLabel: 'Não, usar o limite acima',

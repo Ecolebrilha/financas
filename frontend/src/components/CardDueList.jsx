@@ -82,12 +82,17 @@ function doneNotes(v) {
   ].filter(Boolean);
 }
 
-function benefitNote({ card, spent }) {
+function benefitNotes({ card, spent }) {
   const limit = card.creditLimit;
-  if (card.type !== 'VOUCHER' || limit == null) return null;
+  if (card.type !== 'VOUCHER' || limit == null) return [];
   const left = round2(limit - spent);
-  if (left < 0) return { text: `excedeu em ${formatCurrency(-left)}`, color: STATUS.critical };
-  return { text: `sobram ${formatCurrency(left)} de ${formatCurrency(limit)}`, color: left <= limit * 0.15 ? STATUS.warning : STATUS.good };
+  const carry = card.creditLimitCarry;
+  return [
+    left < 0
+      ? { text: `excedeu em ${formatCurrency(-left)}`, color: STATUS.critical }
+      : { text: `sobram ${formatCurrency(left)} de ${formatCurrency(limit)}`, color: left <= limit * 0.15 ? STATUS.warning : STATUS.good },
+    carry > 0 && { text: `com ${formatCurrency(carry)} do mês anterior` },
+  ].filter(Boolean);
 }
 
 // Faturas que vencem no mesmo dia ficam juntas, da maior pra menor.
@@ -240,7 +245,7 @@ function CardRow({ view, amount, muted, tile, subtitle, notes = [], showPeople, 
           {subtitle}
           {changed && <span className="block text-xs text-muted">venc. {changed}</span>}
           {notes.map((n) => (
-            <span key={n.text} className="block text-xs" style={{ color: n.color }}>
+            <span key={n.text} className={`block text-xs ${n.color ? '' : 'text-muted'}`} style={{ color: n.color }}>
               {n.text}
             </span>
           ))}
@@ -473,7 +478,7 @@ export default function CardDueList({ cardInvoices, isCurrent, onGoToCurrent, on
       {instant.length > 0 && (
         <Section title="Já pago na hora, sem fatura" total={sumOf(instant, 'spent')}>
           {instant.map((v) =>
-            row(v, { amount: v.spent, muted: true, showSettle: false, notes: isAll ? [benefitNote(v)].filter(Boolean) : [] }),
+            row(v, { amount: v.spent, muted: true, showSettle: false, notes: isAll ? benefitNotes(v) : [] }),
           )}
         </Section>
       )}
